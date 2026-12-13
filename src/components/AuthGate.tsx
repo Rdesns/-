@@ -243,10 +243,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setProfileError('تعذر العثور على بريد إلكتروني مرتبط بالحساب. جرب الدخول عبر جوجل.');
       return;
     }
-    if (!firebaseUser.emailVerified) {
-      setProfileError('يرجى تفعيل بريدك الإلكتروني أولاً أو تسجيل الدخول بحساب جوجل مفعل.');
-      return;
-    }
 
     setBusy(true);
     const path = `students/${firebaseUser.uid}`;
@@ -313,35 +309,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </button>
           </div>
 
-          {!firebaseUser.emailVerified && (
-            <div className="mt-5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-3">
-              <p>
-                حسابك غير مفعل بالبريد الإلكتروني بعد. افتح رسالة التفعيل في بريدك ثم اضغط على زر التحقق أدناه، أو استخدم تسجيل الدخول السريع بحساب جوجل.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={verifyingBusy}
-                  onClick={() => void handleCheckVerification()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${verifyingBusy ? 'animate-spin' : ''}`} />
-                  تحقق من التفعيل الآن
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyingBusy}
-                  onClick={() => void handleResendVerification()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100/60 disabled:opacity-60"
-                >
-                  إعادة إرسال رابط التفعيل
-                </button>
-              </div>
-              {verifyNotice && (
-                <p className="font-semibold text-[#0F2A5F] dark:text-blue-300">{verifyNotice}</p>
-              )}
-            </div>
-          )}
+          {/* Email verification optional notice */}
 
           <form onSubmit={handleCompleteProfile} className="mt-6 space-y-5">
             <div>
