@@ -1,0 +1,113 @@
+export type DepartmentId = 'mis' | 'admin';
+export type VideoDepartmentFilter = 'all' | 'mis' | 'admin';
+export type SubjectId = 'law' | 'economics' | 'accounting' | 'management' | 'english1';
+export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'final';
+export type VideoServerType = 'youtube' | 'gdrive' | 'vimeo' | 'mp4' | 'embed';
+
+export interface StudentProfile {
+  uid: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  studentCode: string;
+  department: DepartmentId;
+  academicYear: 'first';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface QuizQuestion {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface QuizLevelBank {
+  difficulty: QuizDifficulty;
+  title: string;
+  subtitle: string;
+  timeLimitMinutes: number;
+  questions: QuizQuestion[];
+}
+
+export interface LessonSection {
+  id: string;
+  title: string;
+  duration: string;
+  keyPoints: string[];
+  detailedExplanation: string;
+  practicalExample: string;
+}
+
+export interface SummaryUnit {
+  id: string;
+  unitNumber: string;
+  title: string;
+  coreDefinitions: { term: string; definition: string }[];
+  rulesAndComparisons: string[];
+  examTips: string[];
+}
+
+export interface SubjectCourse {
+  id: SubjectId;
+  code: string;
+  name: string;
+  englishName: string;
+  departmentScope: 'مشترك للشعبتين' | 'نظم وعلوم إدارية';
+  accentColor: string;
+  description: string;
+  syllabusTopics: string[];
+  lessons: LessonSection[];
+  summaries: SummaryUnit[];
+  quizzes: Record<QuizDifficulty, QuizLevelBank>;
+}
+
+export interface QuizResultRecord {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  department: DepartmentId;
+  subjectId: SubjectId;
+  quizTitle: string;
+  difficulty: QuizDifficulty;
+  score: number;
+  totalQuestions: number;
+  correctAnswers: number;
+  percentage: number;
+  durationSeconds: number;
+  createdAt?: unknown;
+}
+
+export interface VideoLecture {
+  id: string;
+  title: string;
+  description: string;
+  subjectId: SubjectId;
+  department: VideoDepartmentFilter;
+  serverType: VideoServerType;
+  videoUrl: string;
+  duration: string;
+  instructor: string;
+  lectureOrder: number;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type StudyMaterialType = 'image' | 'pdf';
+
+export interface StudyMaterial {
+  id: string;
+  title: string;
+  description: string;
+  subjectId: SubjectId;
+  department: VideoDepartmentFilter;
+  materialType: StudyMaterialType;
+  fileUrl: string;
+  itemOrder: number;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

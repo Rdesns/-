@@ -1,0 +1,315 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Registered first-year student profile in Higher Institute of Administrative Sciences in Awsim.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the student"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Full Arabic name of the student"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150,
+          "description": "Student email address (PII)"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Student WhatsApp / mobile phone number (PII)"
+        },
+        "studentCode": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional institute seat/academic code"
+        },
+        "department": {
+          "type": "string",
+          "enum": ["mis", "admin"],
+          "description": "mis = نظم معلومات إدارية, admin = علوم إدارية"
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first"],
+          "description": "Academic year fixed to first year"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of registration"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "phone",
+        "studentCode",
+        "department",
+        "academicYear",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Completed quiz or comprehensive final exam score submitted by a student.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": ["mis", "admin"]
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["law", "economics", "accounting", "management", "english1"]
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard", "final"]
+        },
+        "score": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "correctAnswers": {
+          "type": "integer"
+        },
+        "percentage": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentUid",
+        "studentName",
+        "department",
+        "subjectId",
+        "quizTitle",
+        "difficulty",
+        "score",
+        "totalQuestions",
+        "correctAnswers",
+        "percentage",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "VideoLecture": {
+      "title": "VideoLecture",
+      "description": "Video lecture server entry added by admin that plays embedded inside the platform.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["law", "economics", "accounting", "management", "english1"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["all", "mis", "admin"]
+        },
+        "serverType": {
+          "type": "string",
+          "enum": ["youtube", "gdrive", "vimeo", "mp4", "embed"]
+        },
+        "videoUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "instructor": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lectureOrder": {
+          "type": "integer"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "subjectId",
+        "department",
+        "serverType",
+        "videoUrl",
+        "duration",
+        "instructor",
+        "lectureOrder",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Subject summary image or PDF file uploaded or linked by admin for a specific course.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["law", "economics", "accounting", "management", "english1"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["all", "mis", "admin"]
+        },
+        "materialType": {
+          "type": "string",
+          "enum": ["image", "pdf"]
+        },
+        "fileUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "itemOrder": {
+          "type": "integer"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "subjectId",
+        "department",
+        "materialType",
+        "fileUrl",
+        "itemOrder",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/students/{uid}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student profiles keyed by Firebase Auth UID; PII isolated to owner and admin."
+    },
+    "/quizResults/{resultId}": {
+      "schema": { "$ref": "#/entities/QuizResult" },
+      "description": "Student quiz and final exam attempt scores."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoLecture" },
+      "description": "Admin-managed video lecture streams playable inside the platform."
+    },
+    "/studyMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Admin-managed subject summary images and PDF documents."
+    }
+  }
+}

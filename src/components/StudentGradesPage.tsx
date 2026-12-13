@@ -1,0 +1,297 @@
+import React, { useState } from 'react';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { Award, CheckCircle2, Edit3, Save, Trophy } from 'lucide-react';
+import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
+import { db, FIELD_LIMITS, handleFirestoreError, OperationType } from '../lib/firebase';
+import { DepartmentId, QuizResultRecord, StudentProfile, SubjectId } from '../types';
+
+interface StudentGradesPageProps {
+  student: StudentProfile;
+  results: QuizResultRecord[];
+  onProfileUpdated: (updated: StudentProfile) => void;
+  onOpenCourse: (subjectId: SubjectId) => void;
+}
+
+export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
+  student,
+  results,
+  onProfileUpdated,
+  onOpenCourse,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [fullName, setFullName] = useState(student.fullName);
+  const [phone, setPhone] = useState(student.phone);
+  const [studentCode, setStudentCode] = useState(student.studentCode);
+  const [department, setDepartment] = useState<DepartmentId>(student.department);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
+
+  const avgPercent =
+    results.length > 0
+      ? Math.round(results.reduce((acc, r) => acc + r.percentage, 0) / results.length)
+      : 0;
+
+  const finalExamsTaken = results.filter((r) => r.difficulty === 'final').length;
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = fullName.trim().slice(0, FIELD_LIMITS.FULL_NAME_MAX);
+    const cleanPhone = phone.trim().slice(0, FIELD_LIMITS.PHONE_MAX);
+    const cleanCode = studentCode.trim().slice(0, FIELD_LIMITS.STUDENT_CODE_MAX);
+    if (cleanName.length < FIELD_LIMITS.FULL_NAME_MIN || cleanPhone.length < 8) return;
+
+    setSaving(true);
+    setSaveMessage('');
+    const path = `students/${student.uid}`;
+    try {
+      await updateDoc(doc(db, 'students', student.uid), {
+        fullName: cleanName,
+        phone: cleanPhone,
+        studentCode: cleanCode,
+        department,
+        updatedAt: serverTimestamp(),
+      });
+      onProfileUpdated({
+        ...student,
+        fullName: cleanName,
+        phone: cleanPhone,
+        studentCode: cleanCode,
+        department,
+      });
+      setEditing(false);
+      setSaveMessage('تم تحديث بيانات حسابك بنجاح.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Profile & Summary Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+          <div className="flex items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                الملف الأكاديمي · الفرقة الأولى
+              </p>
+              <h1 className="mt-1 text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
+                {student.fullName}
+              </h1>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                {DEPARTMENT_LABELS[student.department]} · {student.email}
+              </p>
+            </div>
+
+            <button
+              onClick={() => setEditing((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              {editing ? 'إلغاء' : 'تعديل البيانات'}
+            </button>
+          </div>
+
+          {editing ? (
+            <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    الاسم بالكامل
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    رقم الهاتف
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    dir="ltr"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-right font-mono-num text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    الكود الجامعي
+                  </label>
+                  <input
+                    type="text"
+                    value={studentCode}
+                    onChange={(e) => setStudentCode(e.target.value)}
+                    dir="ltr"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-right font-mono-num text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    الشعبة
+                  </label>
+                  <select
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value as DepartmentId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  >
+                    <option value="mis">شعبة نظم معلومات إدارية</option>
+                    <option value="admin">شعبة علوم إدارية</option>
+                  </select>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0F2A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#173B82]"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+              </button>
+            </form>
+          ) : (
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">رقم الهاتف</p>
+                <p className="mt-1 font-mono-num font-bold text-slate-900 dark:text-white" dir="ltr">
+                  {student.phone || '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">الكود الجامعي</p>
+                <p className="mt-1 font-mono-num font-bold text-slate-900 dark:text-white">
+                  {student.studentCode || 'غير مسجل'}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">الشعبة</p>
+                <p className="mt-1 font-bold text-slate-900 dark:text-white">
+                  {student.department === 'mis' ? 'نظم معلومات إدارية' : 'علوم إدارية'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {saveMessage && (
+            <p className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="h-4 w-4" />
+              {saveMessage}
+            </p>
+          )}
+        </div>
+
+        {/* Performance KPIs */}
+        <div className="lg:col-span-5 grid grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+            <Trophy className="h-5 w-5 text-amber-600" />
+            <div>
+              <p className="font-mono-num text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {avgPercent}%
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">المتوسط العام</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+            <Award className="h-5 w-5 text-[#0F2A5F] dark:text-blue-400" />
+            <div>
+              <p className="font-mono-num text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {results.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">اختبارات مكتملة</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+            <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+            <div>
+              <p className="font-mono-num text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {finalExamsTaken}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">امتحان فاينل</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Results History Table */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+        <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4">
+          سجل درجاتك في الكويزات والامتحانات
+        </h2>
+
+        {results.length === 0 ? (
+          <div className="py-10 text-center space-y-3">
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              لم تقم بحل أي كويز أو امتحان فاينل بعد. اختر مادة وابدأ التحدي!
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {COURSES.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => onOpenCourse(c.id)}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  <th className="py-3 px-3 font-semibold">المادة</th>
+                  <th className="py-3 px-3 font-semibold">المستوى</th>
+                  <th className="py-3 px-3 font-semibold">الدرجة</th>
+                  <th className="py-3 px-3 font-semibold">النسبة</th>
+                  <th className="py-3 px-3 font-semibold">الزمن المستغرق</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {results.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3.5 px-3 font-bold text-slate-900 dark:text-white">
+                      {COURSE_MAP[r.subjectId]?.name || r.subjectId}
+                    </td>
+                    <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
+                      {DIFFICULTY_LABELS[r.difficulty]}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
+                      {r.correctAnswers} / {r.totalQuestions}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num font-bold">
+                      <span
+                        className={
+                          r.percentage >= 75
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : r.percentage >= 50
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }
+                      >
+                        {r.percentage}%
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                      {Math.floor(r.durationSeconds / 60)} د {r.durationSeconds % 60} ث
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
