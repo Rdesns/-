@@ -39,9 +39,11 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   db,
   FIELD_LIMITS,
-  handleFirestoreError,
+  getFriendlyFirestoreErrorMessage,
+  logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { resolveImageDisplayUrl } from '../lib/mediaUrls';
 import {
   DepartmentId,
   QuizDifficulty,
@@ -54,6 +56,55 @@ import {
   VideoLecture,
   VideoServerType,
 } from '../types';
+
+const LOCAL_ADMIN_AUTH_KEY = 'awsim_local_admin_auth_v1';
+
+interface LocalAdminAuthRecord {
+  salt: string;
+  hash: string;
+}
+
+function readLocalAdminAuth(): LocalAdminAuthRecord | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_ADMIN_AUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalAdminAuthRecord>;
+    if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string') {
+      return { salt: parsed.salt, hash: parsed.hash };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Minimal deterministic fallback if crypto.subtle is unavailable on insecure origins
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function createRandomSalt(): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
 
 interface AdminDashboardProps {
   firebaseUser: User;
@@ -78,8 +129,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onPlayVideo,
   onOpenShare,
 }) => {
-  // Server-verified Bearer token kept strictly in React memory (never localStorage)
+  // Server-verified Bearer token (or 'local-verified' in static Vercel mode), kept strictly in React memory
   const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
   const [serverConfigured, setServerConfigured] = useState<boolean | null>(null);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [confirmPasscodeInput, setConfirmPasscodeInput] = useState('');
@@ -93,6 +145,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
   const [loadingData, setLoadingData] = useState(false);
+  const [adminDataError, setAdminDataError] = useState('');
 
   // Filters
   const [studentSearch, setStudentSearch] = useState('');
@@ -154,28 +207,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const checkStatus = async () => {
       try {
         const headers: Record<string, string> = {};
-        if (adminToken) {
+        if (adminToken && adminToken !== 'local-verified') {
           headers.Authorization = `Bearer ${adminToken}`;
         }
         const res = await fetch('/api/admin/status', { headers });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          setApiAvailable(false);
+          setServerConfigured(readLocalAdminAuth() !== null);
+          return;
+        }
         const data = (await res.json()) as {
-          isConfigured: boolean;
-          authenticated: boolean;
+          isConfigured?: boolean;
+          authenticated?: boolean;
         };
+        if (typeof data.isConfigured !== 'boolean') {
+          setApiAvailable(false);
+          setServerConfigured(readLocalAdminAuth() !== null);
+          return;
+        }
+        setApiAvailable(true);
         setServerConfigured(data.isConfigured);
-        if (adminToken && !data.authenticated) {
+        if (adminToken && adminToken !== 'local-verified' && !data.authenticated) {
           setAdminToken(null);
         }
       } catch {
-        setServerConfigured(true);
+        setApiAvailable(false);
+        setServerConfigured(readLocalAdminAuth() !== null);
       }
     };
     void checkStatus();
   }, [adminToken]);
 
+  useEffect(() => {
+    if (apiAvailable === false) {
+      setPublishMode('link');
+      setMatPublishMode('link');
+    }
+  }, [apiAvailable]);
+
   const loadAdminRecords = async () => {
     if (!isFirebaseAdminEmail) return;
     setLoadingData(true);
+    setAdminDataError('');
     try {
       const studentsQuery = query(
         collection(db, 'students'),
@@ -190,6 +264,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       let loadedStudents: StudentProfile[] = [];
       let loadedResults: QuizResultRecord[] = [];
+      let firstError: unknown = null;
 
       try {
         const sSnap = await getDocs(studentsQuery);
@@ -200,7 +275,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           return tb - ta;
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'students');
+        logFirestoreError(err, OperationType.LIST, 'students');
+        firstError = firstError ?? err;
       }
 
       try {
@@ -212,11 +288,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           return tb - ta;
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'quizResults');
+        logFirestoreError(err, OperationType.LIST, 'quizResults');
+        firstError = firstError ?? err;
       }
 
       setStudents(loadedStudents);
       setAllResults(loadedResults);
+      if (firstError) {
+        setAdminDataError(
+          getFriendlyFirestoreErrorMessage(
+            firstError,
+            'تعذر تحميل بعض سجلات الطلاب أو الدرجات من قاعدة البيانات.'
+          )
+        );
+      }
     } finally {
       setLoadingData(false);
     }
@@ -232,20 +317,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSetupPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     setGateError('');
-    if (passcodeInput.trim().length < 6) {
+    const trimmed = passcodeInput.trim();
+    if (trimmed.length < 6) {
       setGateError('يجب أن تتكون كلمة سر الإدارة من 6 أحرف على الأقل.');
       return;
     }
-    if (passcodeInput.trim() !== confirmPasscodeInput.trim()) {
+    if (trimmed !== confirmPasscodeInput.trim()) {
       setGateError('كلمتا السر غير متطابقتين.');
       return;
     }
     setGateBusy(true);
     try {
+      if (apiAvailable === false) {
+        const salt = createRandomSalt();
+        const hash = await sha256Hex(`${salt}:${trimmed}`);
+        localStorage.setItem(LOCAL_ADMIN_AUTH_KEY, JSON.stringify({ salt, hash }));
+        setAdminToken('local-verified');
+        setServerConfigured(true);
+        setPasscodeInput('');
+        setConfirmPasscodeInput('');
+        return;
+      }
+
       const res = await fetch('/api/admin/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: passcodeInput.trim() }),
+        body: JSON.stringify({ passcode: trimmed }),
       });
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
@@ -266,16 +363,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleVerifyPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     setGateError('');
-    if (!passcodeInput.trim()) {
+    const trimmed = passcodeInput.trim();
+    if (!trimmed) {
       setGateError('يرجى إدخال كلمة سر الإدارة.');
       return;
     }
     setGateBusy(true);
     try {
+      if (apiAvailable === false) {
+        const stored = readLocalAdminAuth();
+        if (!stored) {
+          setServerConfigured(false);
+          setGateError('يرجى تعيين كلمة سر لهذا المتصفح أولاً.');
+          return;
+        }
+        const attemptHash = await sha256Hex(`${stored.salt}:${trimmed}`);
+        if (attemptHash !== stored.hash) {
+          setGateError('كلمة سر الإدارة غير صحيحة.');
+          return;
+        }
+        setAdminToken('local-verified');
+        setPasscodeInput('');
+        return;
+      }
+
       const res = await fetch('/api/admin/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode: passcodeInput.trim() }),
+        body: JSON.stringify({ passcode: trimmed }),
       });
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
@@ -289,6 +404,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setGateBusy(false);
     }
+  };
+
+  const handleResetLocalPasscode = () => {
+    try {
+      localStorage.removeItem(LOCAL_ADMIN_AUTH_KEY);
+    } catch {
+      // ignore storage error
+    }
+    setServerConfigured(false);
+    setPasscodeInput('');
+    setConfirmPasscodeInput('');
+    setGateError('');
   };
 
   const handleAddVideo = async (e: React.FormEvent) => {
@@ -325,7 +452,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         videoUrl: cleanUrl,
         duration: cleanDuration,
         instructor: cleanInstructor,
-        lectureOrder: Math.max(1, Math.min(200, Number(vidOrder) || 1)),
+        lectureOrder: Math.floor(Math.max(1, Math.min(200, Number(vidOrder) || 1))),
         createdByUid: firebaseUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -335,12 +462,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setVidUrl('');
       setUploadedFileName('');
       setUploadProgress(0);
-      setVidOrder((prev) => prev + 1);
+      setVidOrder((prev) => Math.min(200, prev + 1));
       setVidSuccess('تم نشر الفيديو بنجاح وأصبح متاحاً للطلاب داخل مشغل المنصة!');
       onVideosChanged();
     } catch (err) {
-      setVidError('تعذر إضافة الفيديو. تأكد من صلاحية حساب الأدمن.');
-      handleFirestoreError(err, OperationType.CREATE, path);
+      logFirestoreError(err, OperationType.CREATE, path);
+      setVidError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر إضافة الفيديو. تأكد من صلاحية حساب الأدمن.')
+      );
     } finally {
       setSavingVid(false);
     }
@@ -473,12 +602,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteVideo = async (videoId: string) => {
+    setVidError('');
     const path = `videos/${videoId}`;
     try {
       await deleteDoc(doc(db, 'videos', videoId));
       onVideosChanged();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      logFirestoreError(err, OperationType.DELETE, path);
+      setVidError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف الفيديو.'));
     }
   };
 
@@ -571,6 +702,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     setUploadingMat(true);
+    let batchPublishedCount = 0;
     try {
       if (files.length === 1) {
         const file = files[0];
@@ -594,7 +726,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       } else {
         // Batch upload and auto-publish all selected images/PDFs into the selected subject
         const baseTitle = matTitle.trim();
-        let nextOrder = Math.max(1, Math.min(200, Number(matOrder) || 1));
+        let nextOrder = Math.floor(Math.max(1, Math.min(200, Number(matOrder) || 1)));
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const ext = getMaterialExt(file)!;
@@ -614,19 +746,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ).slice(0, FIELD_LIMITS.MATERIAL_TITLE_MAX);
 
           const matId = `mat_${matSubject}_${Date.now()}_${i}`;
-          await setDoc(doc(db, 'studyMaterials', matId), {
-            id: matId,
-            title: itemTitle,
-            description: matDesc.trim().slice(0, FIELD_LIMITS.MATERIAL_DESC_MAX),
-            subjectId: matSubject,
-            department: matDept,
-            materialType: uploaded.materialType,
-            fileUrl: fullUrl.slice(0, FIELD_LIMITS.MATERIAL_URL_MAX),
-            itemOrder: Math.min(200, nextOrder),
-            createdByUid: firebaseUser.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await setDoc(doc(db, 'studyMaterials', matId), {
+              id: matId,
+              title: itemTitle,
+              description: matDesc.trim().slice(0, FIELD_LIMITS.MATERIAL_DESC_MAX),
+              subjectId: matSubject,
+              department: matDept,
+              materialType: uploaded.materialType,
+              fileUrl: fullUrl.slice(0, FIELD_LIMITS.MATERIAL_URL_MAX),
+              itemOrder: Math.floor(Math.min(200, nextOrder)),
+              createdByUid: firebaseUser.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (fsErr) {
+            logFirestoreError(fsErr, OperationType.CREATE, `studyMaterials/${matId}`);
+            throw new Error(
+              getFriendlyFirestoreErrorMessage(fsErr, 'تعذر حفظ الملفات في قاعدة البيانات.')
+            );
+          }
+          batchPublishedCount += 1;
           nextOrder += 1;
         }
         setMatOrder(Math.min(200, nextOrder));
@@ -637,12 +777,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setMatSuccess(
           `تم رفع ونشر ${files.length} ملفات بنجاح داخل مادة ${COURSE_MAP[matSubject].name}!`
         );
-        onMaterialsChanged();
       }
     } catch (err) {
       setMatUploadStatus('');
       setMatError(err instanceof Error ? err.message : 'تعذر رفع الملفات.');
     } finally {
+      if (batchPublishedCount > 0) {
+        onMaterialsChanged();
+      }
       setUploadingMat(false);
     }
   };
@@ -677,7 +819,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         department: matDept,
         materialType: matType,
         fileUrl: cleanUrl,
-        itemOrder: Math.max(1, Math.min(200, Number(matOrder) || 1)),
+        itemOrder: Math.floor(Math.max(1, Math.min(200, Number(matOrder) || 1))),
         createdByUid: firebaseUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -689,22 +831,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setMatSuccess(`تم نشر الملف داخل مادة ${COURSE_MAP[matSubject].name} بنجاح!`);
       onMaterialsChanged();
     } catch (err) {
-      setMatError('تعذر حفظ الملف. تأكد من صلاحية حساب الأدمن.');
-      handleFirestoreError(err, OperationType.CREATE, path);
+      logFirestoreError(err, OperationType.CREATE, path);
+      setMatError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر حفظ الملف. تأكد من صلاحية حساب الأدمن.')
+      );
     } finally {
       setSavingMat(false);
     }
   };
 
   const handleDeleteMaterial = async (materialId: string) => {
+    setMatError('');
     const path = `studyMaterials/${materialId}`;
     try {
       await deleteDoc(doc(db, 'studyMaterials', materialId));
       onMaterialsChanged();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      logFirestoreError(err, OperationType.DELETE, path);
+      setMatError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف الملف.'));
     }
   };
+
+  // On static hosting (Vercel), verify Firebase Admin identity first before asking for passcode
+  if (apiAvailable === false && !isFirebaseAdminEmail) {
+    return (
+      <div className="mx-auto max-w-lg py-10">
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm">
+          <ShieldAlert className="mx-auto h-11 w-11 text-amber-600" />
+          <h2 className="mt-3 text-lg font-extrabold text-slate-900 dark:text-white">
+            صفحة الإدارة خاصة بالمطور فقط
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            حساب جوجل المسجل حالياً ({firebaseUser.email}) هو حساب طالب. لفتح لوحة الإدارة ومتابعة الدرجات ونشر الفيديوهات والملخصات، يرجى تسجيل الدخول بحساب المطور المعتمد ({ADMIN_BOOTSTRAP_EMAIL}).
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Locked Gate Screen
   if (!adminToken) {
@@ -726,11 +889,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </h1>
           <p className="mt-1.5 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             {serverConfigured === false
-              ? 'هذه أول مرة تُفتح فيها الإدارة. قم بتعيين كلمة السر السرية الخاصة بك لحماية بيانات الطلاب والدرجات.'
+              ? apiAvailable === false
+                ? 'تم التحقق من حساب المطور عبر Firebase. قم بتعيين كلمة سر قفل سريعة لهذا المتصفح.'
+                : 'هذه أول مرة تُفتح فيها الإدارة. قم بتعيين كلمة السر السرية الخاصة بك لحماية بيانات الطلاب والدرجات.'
               : 'أدخل كلمة سر الإدارة للوصول إلى سجل الطلاب والدرجات وإضافة فيديوهات الشرح.'}
           </p>
 
-          {serverConfigured === false ? (
+          {apiAvailable === null ? (
+            <p className="mt-6 text-center text-xs font-semibold text-slate-500">
+              جاري التحقق من بيئة الإدارة...
+            </p>
+          ) : serverConfigured === false ? (
             <form onSubmit={handleSetupPasscode} className="mt-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -805,6 +974,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               >
                 {gateBusy ? 'جاري التحقق...' : 'فتح لوحة الإدارة'}
               </button>
+
+              {apiAvailable === false && isFirebaseAdminEmail && (
+                <button
+                  type="button"
+                  onClick={handleResetLocalPasscode}
+                  className="w-full text-center text-xs font-semibold text-slate-500 hover:text-[#0F2A5F] dark:text-slate-400"
+                >
+                  إعادة تعيين كلمة سر هذا المتصفح
+                </button>
+              )}
             </form>
           )}
         </div>
@@ -847,10 +1026,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (studentSearch.trim()) {
       const q = studentSearch.trim().toLowerCase();
       return (
-        s.fullName.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q) ||
-        s.phone.toLowerCase().includes(q) ||
-        s.studentCode.toLowerCase().includes(q)
+        (s.fullName || '').toLowerCase().includes(q) ||
+        (s.email || '').toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.studentCode || '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -913,6 +1092,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {adminDataError && (
+        <div className="rounded-2xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-red-700 dark:text-red-300">
+          <span>{adminDataError}</span>
+          <button
+            type="button"
+            onClick={() => void loadAdminRecords()}
+            className="rounded-lg bg-red-700 px-3 py-1.5 text-white hover:bg-red-800"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
@@ -1061,7 +1253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             stResults.reduce((a, b) => a + b.percentage, 0) / stResults.length
                           )
                         : null;
-                    const cleanPhone = st.phone.replace(/\D/g, '');
+                    const cleanPhone = (st.phone || '').replace(/\D/g, '');
                     const waLink = cleanPhone.startsWith('0')
                       ? `https://wa.me/2${cleanPhone}`
                       : `https://wa.me/${cleanPhone}`;
@@ -1189,10 +1381,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {res.department === 'mis' ? 'نظم' : 'علوم إدارية'}
                       </td>
                       <td className="py-3.5 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        {COURSE_MAP[res.subjectId]?.name}
+                        {COURSE_MAP[res.subjectId]?.name || res.subjectId}
                       </td>
                       <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                        {DIFFICULTY_LABELS[res.difficulty]}
+                        {DIFFICULTY_LABELS[res.difficulty] || res.difficulty}
                       </td>
                       <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
                         {res.correctAnswers} / {res.totalQuestions}
@@ -1258,40 +1450,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Publish Mode Selector */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPublishMode('link');
-                    setVidError('');
-                  }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                    publishMode === 'link'
-                      ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  نشر من رابط
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPublishMode('upload');
-                    setVidError('');
-                  }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                    publishMode === 'upload'
-                      ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  رفع من جهازك
-                </button>
-              </div>
+              {apiAvailable !== false ? (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublishMode('link');
+                      setVidError('');
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                      publishMode === 'link'
+                        ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    نشر من رابط
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublishMode('upload');
+                      setVidError('');
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                      publishMode === 'upload'
+                        ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    رفع من جهازك
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                  في استضافة Vercel يتم نشر الفيديوهات عبر لصق رابط <strong>YouTube</strong> (حتى لو غير مدرج) أو <strong>Google Drive</strong> وتُفتح مباشرة داخل مشغل المنصة.
+                </div>
+              )}
 
-              {publishMode === 'upload' && (
+              {apiAvailable !== false && publishMode === 'upload' && (
                 <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 text-center space-y-2.5">
                   <Upload className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
                   <div>
@@ -1610,38 +1808,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMatPublishMode('upload');
-                    setMatError('');
-                  }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                    matPublishMode === 'upload'
-                      ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  رفع من جهازك
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMatPublishMode('link');
-                    setMatError('');
-                  }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                    matPublishMode === 'link'
-                      ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  نشر من رابط
-                </button>
-              </div>
+              {apiAvailable !== false ? (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatPublishMode('upload');
+                      setMatError('');
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                      matPublishMode === 'upload'
+                        ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    رفع من جهازك
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatPublishMode('link');
+                      setMatError('');
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
+                      matPublishMode === 'link'
+                        ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    نشر من رابط
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 p-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                  على Vercel ارفع الصور أو ملفات الـ PDF على <strong>Google Drive</strong> (مشاركة: أي شخص لديه الرابط) ثم الصق الرابط هنا، وسيتم عرض الصورة أو فتح الـ PDF داخل المادة تلقائياً.
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1677,7 +1881,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {matPublishMode === 'upload' && (
+              {apiAvailable !== false && matPublishMode === 'upload' && (
                 <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 text-center space-y-2.5">
                   <ImageIcon className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
                   <div>
@@ -1842,7 +2046,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="flex items-center gap-3 min-w-0">
                           {mat.materialType === 'image' ? (
                             <img
-                              src={mat.fileUrl}
+                              src={resolveImageDisplayUrl(mat.fileUrl)}
                               alt={mat.title}
                               referrerPolicy="no-referrer"
                               className="h-12 w-14 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-slate-700"

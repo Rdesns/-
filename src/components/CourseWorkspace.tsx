@@ -17,6 +17,11 @@ import {
 } from 'lucide-react';
 import { DIFFICULTY_LABELS } from '../data/subjects';
 import {
+  resolveFileDownloadUrl,
+  resolveImageDisplayUrl,
+  resolvePdfPreviewUrl,
+} from '../lib/mediaUrls';
+import {
   QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
@@ -38,26 +43,6 @@ interface CourseWorkspaceProps {
   onResultSaved: (result: QuizResultRecord) => void;
   onPlayVideo: (video: VideoLecture) => void;
   onOpenAdminMaterials?: (subjectId: SubjectId) => void;
-}
-
-function resolvePdfPreviewUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.hostname.includes('drive.google.com')) {
-      const match = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-      if (match?.[1]) {
-        return `https://drive.google.com/file/d/${match[1]}/preview`;
-      }
-      const idParam = parsed.searchParams.get('id');
-      if (idParam && /^[a-zA-Z0-9_-]+$/.test(idParam)) {
-        return `https://drive.google.com/file/d/${idParam}/preview`;
-      }
-    }
-    return trimmed;
-  } catch {
-    return trimmed;
-  }
 }
 
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
@@ -104,7 +89,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
     );
   }
 
-  const activeLesson = course.lessons[activeLessonIndex];
+  const activeLesson = course.lessons[activeLessonIndex] || course.lessons[0];
   const quizOrder: QuizDifficulty[] = ['easy', 'medium', 'hard', 'final'];
 
   const getBestScore = (diff: QuizDifficulty) => {
@@ -363,7 +348,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                               فتح داخل المنصة
                             </button>
                             <a
-                              href={pdf.fileUrl}
+                              href={resolveFileDownloadUrl(pdf.fileUrl)}
                               target="_blank"
                               rel="noopener noreferrer"
                               download
@@ -397,7 +382,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                             className="relative aspect-[4/3] w-full overflow-hidden bg-slate-200 dark:bg-slate-800 text-right"
                           >
                             <img
-                              src={img.fileUrl}
+                              src={resolveImageDisplayUrl(img.fileUrl)}
                               alt={img.title}
                               loading="lazy"
                               referrerPolicy="no-referrer"
@@ -577,7 +562,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={previewImage.fileUrl}
+                  href={resolveFileDownloadUrl(previewImage.fileUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   download
@@ -597,7 +582,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             </div>
             <div className="max-h-[80vh] overflow-auto bg-black flex items-center justify-center p-2">
               <img
-                src={previewImage.fileUrl}
+                src={resolveImageDisplayUrl(previewImage.fileUrl)}
                 alt={previewImage.title}
                 referrerPolicy="no-referrer"
                 className="max-h-[76vh] w-auto object-contain rounded-lg"
@@ -624,7 +609,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={previewPdf.fileUrl}
+                  href={resolveFileDownloadUrl(previewPdf.fileUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"

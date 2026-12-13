@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Award, CheckCircle2, Edit3, Save, Trophy } from 'lucide-react';
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
-import { db, FIELD_LIMITS, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  db,
+  FIELD_LIMITS,
+  getFriendlyFirestoreErrorMessage,
+  logFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import { DepartmentId, QuizResultRecord, StudentProfile, SubjectId } from '../types';
 
 interface StudentGradesPageProps {
@@ -25,6 +31,14 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
   const [department, setDepartment] = useState<DepartmentId>(student.department);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const [saveError, setSaveError] = useState('');
+
+  useEffect(() => {
+    setFullName(student.fullName);
+    setPhone(student.phone);
+    setStudentCode(student.studentCode);
+    setDepartment(student.department);
+  }, [student]);
 
   const avgPercent =
     results.length > 0
@@ -35,13 +49,21 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError('');
+    setSaveMessage('');
     const cleanName = fullName.trim().slice(0, FIELD_LIMITS.FULL_NAME_MAX);
     const cleanPhone = phone.trim().slice(0, FIELD_LIMITS.PHONE_MAX);
     const cleanCode = studentCode.trim().slice(0, FIELD_LIMITS.STUDENT_CODE_MAX);
-    if (cleanName.length < FIELD_LIMITS.FULL_NAME_MIN || cleanPhone.length < 8) return;
+    if (cleanName.length < FIELD_LIMITS.FULL_NAME_MIN) {
+      setSaveError('يرجى كتابة الاسم بالكامل (حرفان على الأقل).');
+      return;
+    }
+    if (cleanPhone.length < 8) {
+      setSaveError('يرجى إدخال رقم هاتف صحيح (8 أرقام على الأقل).');
+      return;
+    }
 
     setSaving(true);
-    setSaveMessage('');
     const path = `students/${student.uid}`;
     try {
       await updateDoc(doc(db, 'students', student.uid), {
@@ -61,7 +83,10 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
       setEditing(false);
       setSaveMessage('تم تحديث بيانات حسابك بنجاح.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      logFirestoreError(err, OperationType.UPDATE, path);
+      setSaveError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحديث البيانات حالياً. حاول مرة أخرى.')
+      );
     } finally {
       setSaving(false);
     }
@@ -184,6 +209,11 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
             <p className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="h-4 w-4" />
               {saveMessage}
+            </p>
+          )}
+          {saveError && (
+            <p className="mt-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300">
+              {saveError}
             </p>
           )}
         </div>

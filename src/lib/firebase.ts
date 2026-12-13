@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -58,12 +58,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+export function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -80,18 +80,40 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+}
+
+export function logFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = logFirestoreError(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+export function getFriendlyFirestoreErrorMessage(
+  error: unknown,
+  fallback = 'تعذر إتمام العملية مع قاعدة البيانات. يرجى المحاولة مرة أخرى.'
+): string {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+    return 'لا تملك صلاحية تنفيذ هذه العملية. تأكد من تفعيل بريدك الإلكتروني وصلاحية حسابك.';
   }
+  if (msg.includes('Quota exceeded') || msg.includes('resource-exhausted')) {
+    return 'تم الوصول للحد اليومي المجاني لقاعدة البيانات، يرجى المحاولة لاحقاً.';
+  }
+  if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+    return 'تعذر الاتصال بالإنترنت أو قاعدة البيانات. تحقق من الشبكة وأعد المحاولة.';
+  }
+  return fallback;
 }
-
-void testConnection();

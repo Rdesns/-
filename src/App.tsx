@@ -29,7 +29,8 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
   db,
-  handleFirestoreError,
+  getFriendlyFirestoreErrorMessage,
+  logFirestoreError,
   OperationType,
 } from './lib/firebase';
 import {
@@ -45,8 +46,10 @@ type PageView = 'home' | 'course' | 'videos' | 'grades' | 'admin';
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [, setAuthRefreshTick] = useState(0);
   const [studentProfile, setStudentProfile] = useState<StudentProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState('');
 
   const [page, setPage] = useState<PageView>('home');
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('law');
@@ -93,6 +96,8 @@ function MainApp() {
         setStudentResults([]);
         setVideos([]);
         setMaterials([]);
+        setProfileLoadError('');
+        setPage('home');
       }
     });
     return unsub;
@@ -100,6 +105,7 @@ function MainApp() {
 
   const loadStudentData = useCallback(async (uid: string) => {
     setLoadingProfile(true);
+    setProfileLoadError('');
     const profilePath = `students/${uid}`;
     try {
       const snap = await getDoc(doc(db, 'students', uid));
@@ -109,7 +115,13 @@ function MainApp() {
         setStudentProfile(null);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, profilePath);
+      logFirestoreError(err, OperationType.GET, profilePath);
+      setProfileLoadError(
+        getFriendlyFirestoreErrorMessage(
+          err,
+          'تعذر تحميل بيانات الطالب من الخادم. يرجى المحاولة مرة أخرى.'
+        )
+      );
     } finally {
       setLoadingProfile(false);
     }
@@ -132,7 +144,7 @@ function MainApp() {
       });
       setStudentResults(list);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreError(err, OperationType.LIST, path);
     }
   }, []);
 
@@ -150,7 +162,7 @@ function MainApp() {
       list.sort((a, b) => a.lectureOrder - b.lectureOrder);
       setVideos(list);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreError(err, OperationType.LIST, path);
     } finally {
       setLoadingVideos(false);
     }
@@ -169,7 +181,7 @@ function MainApp() {
       list.sort((a, b) => a.itemOrder - b.itemOrder);
       setMaterials(list);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, path);
+      logFirestoreError(err, OperationType.LIST, path);
     }
   }, []);
 
@@ -202,6 +214,38 @@ function MainApp() {
     );
   }
 
+  if (firebaseUser && profileLoadError) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 text-center shadow-sm space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center">
+            <Shield className="h-6 w-6" />
+          </div>
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+            تعذر تحميل ملف الطالب
+          </h2>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {profileLoadError}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button
+              onClick={() => void loadStudentData(firebaseUser.uid)}
+              className="rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82]"
+            >
+              إعادة المحاولة
+            </button>
+            <button
+              onClick={() => void signOut(auth)}
+              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              تبديل الحساب
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!firebaseUser || !studentProfile) {
     return (
       <>
@@ -210,6 +254,10 @@ function MainApp() {
           studentProfile={studentProfile}
           onProfileSaved={(profile) => {
             setStudentProfile(profile);
+          }}
+          onUserRefreshed={() => {
+            setFirebaseUser(auth.currentUser);
+            setAuthRefreshTick((t) => t + 1);
           }}
         />
         <WhatsAppSupportButton />
@@ -271,7 +319,10 @@ function MainApp() {
               درجاتي وحسابي
             </button>
             <button
-              onClick={() => setPage('admin')}
+              onClick={() => {
+                setAdminInitialTab('students');
+                setPage('admin');
+              }}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'admin'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
@@ -459,6 +510,7 @@ function MainApp() {
 
         {page === 'course' && (
           <CourseWorkspace
+            key={activeCourse.id}
             course={activeCourse}
             student={studentProfile}
             studentResults={studentResults}
@@ -560,7 +612,10 @@ function MainApp() {
           </button>
 
           <button
-            onClick={() => setPage('admin')}
+            onClick={() => {
+              setAdminInitialTab('students');
+              setPage('admin');
+            }}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'admin'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'

@@ -10,7 +10,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DIFFICULTY_LABELS } from '../data/subjects';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  db,
+  getFriendlyFirestoreErrorMessage,
+  logFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import { QuizLevelBank, QuizResultRecord, StudentProfile, SubjectCourse } from '../types';
 
 interface QuizRunnerProps {
@@ -95,6 +100,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSaveError('');
 
     const { correct, total, percentage } = computeStats();
+    const safeDuration = Math.min(14400, Math.max(0, Math.round(elapsedSeconds)));
     const resultId = `qr_${student.uid}_${course.id}_${quiz.difficulty}_${Date.now()}`;
     const path = `quizResults/${resultId}`;
 
@@ -102,16 +108,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       const payload = {
         id: resultId,
         studentUid: student.uid,
-        studentName: student.fullName,
+        studentName: student.fullName.trim().slice(0, 100) || 'طالب',
         department: student.department,
         subjectId: course.id,
-        quizTitle: quiz.title,
+        quizTitle: quiz.title.slice(0, 150),
         difficulty: quiz.difficulty,
-        score: correct,
-        totalQuestions: total,
-        correctAnswers: correct,
-        percentage,
-        durationSeconds: elapsedSeconds,
+        score: Math.round(correct),
+        totalQuestions: Math.max(1, Math.min(100, Math.round(total))),
+        correctAnswers: Math.round(correct),
+        percentage: Math.max(0, Math.min(100, Math.round(percentage))),
+        durationSeconds: safeDuration,
         createdAt: serverTimestamp(),
       };
       await setDoc(doc(db, 'quizResults', resultId), payload);
@@ -120,8 +126,13 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         createdAt: new Date(),
       });
     } catch (err) {
-      setSaveError('تم تصحيح الاختبار، لكن تعذر مزامنة الدرجة مع السحابة حالياً.');
-      handleFirestoreError(err, OperationType.CREATE, path);
+      logFirestoreError(err, OperationType.CREATE, path);
+      setSaveError(
+        getFriendlyFirestoreErrorMessage(
+          err,
+          'تم تصحيح الاختبار، لكن تعذر مزامنة الدرجة مع السحابة حالياً.'
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -135,6 +146,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setElapsedSeconds(0);
     setSaveError('');
   };
+
+  if (!currentQ) {
+    return null;
+  }
 
   const { correct, total, percentage } = computeStats();
   const isPracticeMode = quiz.difficulty !== 'final';

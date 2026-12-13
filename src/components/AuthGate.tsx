@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -16,6 +18,7 @@ import {
   Lock,
   Mail,
   Phone,
+  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -23,8 +26,9 @@ import {
   auth,
   db,
   FIELD_LIMITS,
+  getFriendlyFirestoreErrorMessage,
   googleProvider,
-  handleFirestoreError,
+  logFirestoreError,
   OperationType,
 } from '../lib/firebase';
 import { DepartmentId, StudentProfile } from '../types';
@@ -34,12 +38,14 @@ interface AuthGateProps {
   firebaseUser: User | null;
   studentProfile: StudentProfile | null;
   onProfileSaved: (profile: StudentProfile) => void;
+  onUserRefreshed?: () => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   firebaseUser,
   studentProfile,
   onProfileSaved,
+  onUserRefreshed,
 }) => {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -54,23 +60,76 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [studentCode, setStudentCode] = useState('');
   const [department, setDepartment] = useState<DepartmentId>('mis');
   const [profileError, setProfileError] = useState('');
+  const [verifyNotice, setVerifyNotice] = useState('');
+  const [verifyingBusy, setVerifyingBusy] = useState(false);
+  const [showRedirectFallback, setShowRedirectFallback] = useState(false);
+
+  useEffect(() => {
+    if (firebaseUser?.displayName && !fullName.trim()) {
+      setFullName(firebaseUser.displayName);
+    }
+  }, [firebaseUser?.displayName, fullName]);
+
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `النطاق (${window.location.hostname}) غير مضاف في Authorized Domains بلوحة Firebase Auth.`
+        );
+      } else if (code) {
+        setAuthError(`تعذر إتمام الدخول عبر جوجل (${code}).`);
+      }
+    });
+  }, []);
 
   const handleGoogleSignIn = async () => {
     setAuthError('');
     setAuthNotice('');
+    setShowRedirectFallback(false);
     setBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         setAuthError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.');
-      } else if (msg.includes('popup-blocked')) {
-        setAuthError('المتصفح منع فتح نافذة جوجل. يرجى السماح بالنوافذ المنبثقة لهذا الموقع.');
+        setShowRedirectFallback(true);
+      } else if (code === 'auth/cancelled-popup-request') {
+        setAuthError('تم إلغاء الطلب السابق. اضغط مرة واحدة وانتظر فتح نافذة جوجل.');
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthError('المتصفح منع فتح نافذة جوجل. يمكنك استخدام الدخول بإعادة التوجيه بالأسفل.');
+        setShowRedirectFallback(true);
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `النطاق الحالي (${window.location.hostname}) غير مضاف في Authorized Domains بلوحة Firebase Auth.`
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('تعذر الاتصال بالإنترنت. تحقق من الشبكة وحاول مجدداً.');
       } else {
-        setAuthError('تعذر تسجيل الدخول عبر جوجل حالياً. حاول مرة أخرى.');
+        setAuthError(`تعذر تسجيل الدخول عبر جوجل (${code || 'unknown'}).`);
+        setShowRedirectFallback(true);
       }
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setAuthError('');
+    setBusy(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `النطاق الحالي (${window.location.hostname}) غير مضاف في Authorized Domains بلوحة Firebase Auth.`
+        );
+      } else {
+        setAuthError('تعذر بدء الدخول بإعادة التوجيه. تأكد من الفتح في متصفح Chrome أو Safari.');
+      }
       setBusy(false);
     }
   };
@@ -122,6 +181,46 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
+  const handleCheckVerification = async () => {
+    if (!firebaseUser) return;
+    setVerifyingBusy(true);
+    setVerifyNotice('');
+    setProfileError('');
+    try {
+      await firebaseUser.reload();
+      await firebaseUser.getIdToken(true);
+      onUserRefreshed?.();
+      if (auth.currentUser?.emailVerified) {
+        setVerifyNotice('تم تفعيل البريد بنجاح! يمكنك الآن إكمال التسجيل.');
+      } else {
+        setVerifyNotice('لم يتم تأكيد التفعيل بعد. افتح الرابط المرسل لبريدك ثم اضغط تحديث.');
+      }
+    } catch {
+      setVerifyNotice('تعذر التحقق من حالة التفعيل حالياً. حاول بعد لحظات.');
+    } finally {
+      setVerifyingBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!firebaseUser) return;
+    setVerifyingBusy(true);
+    setVerifyNotice('');
+    try {
+      await sendEmailVerification(firebaseUser);
+      setVerifyNotice('تمت إعادة إرسال رابط التفعيل إلى بريدك الإلكتروني.');
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/too-many-requests') {
+        setVerifyNotice('تم إرسال عدة طلبات متتالية. انتظر دقيقة ثم حاول مجدداً.');
+      } else {
+        setVerifyNotice('تعذر إرسال رسالة التفعيل حالياً.');
+      }
+    } finally {
+      setVerifyingBusy(false);
+    }
+  };
+
   const handleCompleteProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
@@ -140,6 +239,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setProfileError('يرجى إدخال رقم هاتف/واتساب صحيح للتواصل الأكاديمي.');
       return;
     }
+    if (!userEmail || userEmail.length < 3) {
+      setProfileError('تعذر العثور على بريد إلكتروني مرتبط بالحساب. جرب الدخول عبر جوجل.');
+      return;
+    }
     if (!firebaseUser.emailVerified) {
       setProfileError('يرجى تفعيل بريدك الإلكتروني أولاً أو تسجيل الدخول بحساب جوجل مفعل.');
       return;
@@ -148,6 +251,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setBusy(true);
     const path = `students/${firebaseUser.uid}`;
     try {
+      await firebaseUser.getIdToken(true);
       const payload = {
         uid: firebaseUser.uid,
         fullName: trimmedName,
@@ -170,7 +274,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         academicYear: 'first',
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, path);
+      logFirestoreError(error, OperationType.CREATE, path);
+      setProfileError(
+        getFriendlyFirestoreErrorMessage(
+          error,
+          'تعذر حفظ بيانات الطالب في قاعدة البيانات. تأكد من الاتصال وحاول مجدداً.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -204,8 +314,32 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
 
           {!firebaseUser.emailVerified && (
-            <div className="mt-5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-              حسابك غير مفعل بالبريد الإلكتروني بعد. يرجى فتح رسالة التفعيل في بريدك وإعادة تحميل الصفحة، أو تسجيل الدخول مباشرة بحساب جوجل.
+            <div className="mt-5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-3">
+              <p>
+                حسابك غير مفعل بالبريد الإلكتروني بعد. افتح رسالة التفعيل في بريدك ثم اضغط على زر التحقق أدناه، أو استخدم تسجيل الدخول السريع بحساب جوجل.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={verifyingBusy}
+                  onClick={() => void handleCheckVerification()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${verifyingBusy ? 'animate-spin' : ''}`} />
+                  تحقق من التفعيل الآن
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingBusy}
+                  onClick={() => void handleResendVerification()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100/60 disabled:opacity-60"
+                >
+                  إعادة إرسال رابط التفعيل
+                </button>
+              </div>
+              {verifyNotice && (
+                <p className="font-semibold text-[#0F2A5F] dark:text-blue-300">{verifyNotice}</p>
+              )}
             </div>
           )}
 
@@ -464,6 +598,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               <p className="mt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">
                 الطريقة الأسرع والأكثر أماناً — يتم تفعيل الحساب تلقائياً ثم تختار شعبتك
               </p>
+              {showRedirectFallback && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleGoogleRedirectSignIn()}
+                  className="mt-2.5 w-full rounded-xl border border-[#0F2A5F]/30 bg-blue-50/70 dark:bg-blue-950/30 py-2.5 text-xs font-bold text-[#0F2A5F] dark:text-blue-300 hover:bg-blue-100/70 transition-colors"
+                >
+                  الدخول البديل عبر إعادة التوجيه (مناسب للموبايل)
+                </button>
+              )}
             </div>
 
             <div className="relative my-6 flex items-center">

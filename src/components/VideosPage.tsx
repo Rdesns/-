@@ -31,9 +31,9 @@ export const VideosPage: React.FC<VideosPageProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         return (
-          vid.title.toLowerCase().includes(q) ||
-          vid.description.toLowerCase().includes(q) ||
-          vid.instructor.toLowerCase().includes(q)
+          (vid.title || '').toLowerCase().includes(q) ||
+          (vid.description || '').toLowerCase().includes(q) ||
+          (vid.instructor || '').toLowerCase().includes(q)
         );
       }
       return true;
