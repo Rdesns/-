@@ -142,14 +142,14 @@ service cloud.firestore {
     match /students/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin() && resource.data.academicYear == 'first';
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(uid)
         && isOwner(uid)
         && isValidStudent(incoming())
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(uid)
         && isValidStudent(incoming())
         && incoming().uid == existing().uid
@@ -168,7 +168,7 @@ service cloud.firestore {
         (isAdmin() && resource.data.totalQuestions >= 1) ||
         resource.data.studentUid == request.auth.uid
       );
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(resultId)
         && isValidQuizResult(incoming())
         && incoming().id == resultId
@@ -235,8 +235,8 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list, create, update, delete: if false;
+      allow get, list: if isSignedIn() && (isOwner(uid) || isAdmin());
+      allow create, update, delete: if isAdmin() && isValidId(uid);
     }
   }
 }

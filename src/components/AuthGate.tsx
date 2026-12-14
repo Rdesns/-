@@ -18,7 +18,6 @@ import {
   Lock,
   Mail,
   Phone,
-  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -308,8 +307,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               تبديل الحساب
             </button>
           </div>
-
-          {/* Email verification optional notice */}
 
           <form onSubmit={handleCompleteProfile} className="mt-6 space-y-5">
             <div>

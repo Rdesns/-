@@ -59,6 +59,14 @@ import {
 
 const LOCAL_ADMIN_AUTH_KEY = 'awsim_local_admin_auth_v1';
 
+interface AdminUserRecord {
+  uid: string;
+  email: string;
+  fullName: string;
+  addedBy: string;
+  createdAt?: unknown;
+}
+
 interface LocalAdminAuthRecord {
   salt: string;
   hash: string;
@@ -139,11 +147,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [gateBusy, setGateBusy] = useState(false);
 
   // Admin panel state
-  const [activeTab, setActiveTab] = useState<'students' | 'grades' | 'videos' | 'materials'>(
+  const [activeTab, setActiveTab] = useState<'students' | 'grades' | 'videos' | 'materials' | 'admins'>(
     initialTab
   );
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
+  const [adminsList, setAdminsList] = useState<AdminUserRecord[]>([]);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [adminAddError, setAdminAddError] = useState('');
+  const [adminAddSuccess, setAdminAddSuccess] = useState('');
+  const [addingAdmin, setAddingAdmin] = useState(false);
+
   const [loadingData, setLoadingData] = useState(false);
   const [adminDataError, setAdminDataError] = useState('');
 
@@ -199,9 +214,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setMatSubject(initialMaterialSubject);
   }, [initialMaterialSubject]);
 
+  useEffect(() => {
+    const fetchAdmins = async () => {
+      try {
+        const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
+        setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
+      } catch {
+        // ignore
+      }
+    };
+    void fetchAdmins();
+  }, []);
+
   const isFirebaseAdminEmail =
-    firebaseUser.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() &&
-    firebaseUser.emailVerified;
+    firebaseUser.emailVerified &&
+    (firebaseUser.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() ||
+     adminsList.some((a) => a.email.toLowerCase() === firebaseUser.email?.toLowerCase()));
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -294,6 +322,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       setStudents(loadedStudents);
       setAllResults(loadedResults);
+      try {
+        const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
+        setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
+      } catch {
+        // ignore
+      }
       if (firstError) {
         setAdminDataError(
           getFriendlyFirestoreErrorMessage(
@@ -304,6 +338,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     } finally {
       setLoadingData(false);
+    }
+  };
+
+  const handleAddAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAddError('');
+    setAdminAddSuccess('');
+
+    const emailClean = newAdminEmail.trim().toLowerCase();
+    const nameClean = newAdminName.trim() || 'مشرف مساعد';
+    if (!emailClean || !emailClean.includes('@')) {
+      setAdminAddError('يرجى إدخال بريد إلكتروني صحيح للأدمن الجديد.');
+      return;
+    }
+
+    setAddingAdmin(true);
+    const adminUid = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      await setDoc(doc(db, 'admins', adminUid), {
+        uid: adminUid,
+        email: emailClean,
+        fullName: nameClean,
+        addedBy: firebaseUser.email || 'developer',
+        createdAt: serverTimestamp(),
+      });
+      setNewAdminEmail('');
+      setNewAdminName('');
+      setAdminAddSuccess('تمت إضافة الأدمن الجديد بنجاح!');
+      const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
+      setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
+    } catch (err) {
+      logFirestoreError(err, OperationType.CREATE, `admins/${adminUid}`);
+      setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر إضافة الأدمن الجديد. تأكد من الصلاحيات.'));
+    } finally {
+      setAddingAdmin(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (uid: string) => {
+    setAdminAddError('');
+    try {
+      await deleteDoc(doc(db, 'admins', uid));
+      setAdminsList((prev) => prev.filter((a) => a.uid !== uid));
+      setAdminAddSuccess('تم حذف المشرف بنجاح.');
+    } catch (err) {
+      logFirestoreError(err, OperationType.DELETE, `admins/${uid}`);
+      setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف المشرف.'));
     }
   };
 
@@ -1064,6 +1145,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             إضافة صور ملخصات و PDF
           </button>
           <button
+            onClick={() => setActiveTab('admins')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-purple-700 transition-colors whitespace-nowrap"
+          >
+            <ShieldAlert className="h-4 w-4" />
+            إدارة الأدمنز والمساعدين
+          </button>
+          <button
             onClick={jumpToPublishVideo}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap"
           >
@@ -1191,6 +1279,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         >
           <ImageIcon className="h-4 w-4" />
           صور الملخصات و PDF ({materials.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab('admins')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            activeTab === 'admins'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <ShieldAlert className="h-4 w-4" />
+          إدارة الأدمنز والمساعدين ({adminsList.length + 1})
         </button>
       </div>
 
@@ -2091,6 +2191,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: ADMINS MANAGEMENT */}
+      {activeTab === 'admins' && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-[#0F2A5F] dark:text-blue-400" />
+              إضافة وإدارة المشرفين المساعدين (Admins)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              يمكنك إضافة أي بريد إلكتروني (مثل حساب زميلك أو مساعدك) ليكون أدمن معاك بصلاحيات كاملة على المنصة.
+            </p>
+          </div>
+
+          <form onSubmit={handleAddAdmin} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end bg-slate-50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                البريد الإلكتروني للأدمن الجديد (جوجل)
+              </label>
+              <input
+                type="email"
+                required
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                placeholder="partner@example.com"
+                dir="ltr"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm text-right text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                اسم المشرف (اختياري)
+              </label>
+              <input
+                type="text"
+                value={newAdminName}
+                onChange={(e) => setNewAdminName(e.target.value)}
+                placeholder="مثال: أحمد المساعد"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <button
+                type="submit"
+                disabled={addingAdmin}
+                className="w-full rounded-xl bg-[#0F2A5F] py-2.5 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+              >
+                {addingAdmin ? 'جاري الإضافة...' : 'إضافة كأدمن جديد'}
+              </button>
+            </div>
+          </form>
+
+          {adminAddError && (
+            <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
+              {adminAddError}
+            </p>
+          )}
+
+          {adminAddSuccess && (
+            <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+              {adminAddSuccess}
+            </p>
+          )}
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              قائمة الأدمنز الحاليين
+            </h3>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              {/* Primary Admin */}
+              <div className="flex items-center justify-between p-4 bg-amber-50/50 dark:bg-amber-950/20">
+                <div>
+                  <p className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    {ADMIN_BOOTSTRAP_EMAIL}
+                    <span className="rounded-full bg-amber-100 dark:bg-amber-900/60 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                      المطور الأساسي
+                    </span>
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">إسلام — مالك المنصة</p>
+                </div>
+              </div>
+
+              {adminsList.map((adm) => (
+                <div key={adm.uid} className="flex items-center justify-between p-4">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      {adm.email}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {adm.fullName} · أضيف بواسطة: {adm.addedBy}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveAdmin(adm.uid)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    إزالة الصلاحية
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         </div>
