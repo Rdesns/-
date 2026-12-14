@@ -1727,14 +1727,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6 min-w-0 max-w-full">
       {/* Admin Top Header */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold text-amber-600 dark:text-amber-400">
             لوحة تحكم الإدارة · {firebaseUser.email || 'مشرف معتمد'}
           </p>
-          <h1 className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
+          <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white text-balance">
             إدارة منصة أوسيم — الطلاب والدرجات والفيديوهات
           </h1>
         </div>
@@ -1840,7 +1840,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 w-full md:w-fit overflow-x-auto">
+      <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 w-full md:w-fit overflow-x-auto no-scrollbar max-w-full">
         <button
           onClick={() => {
             setActiveTab('students');

@@ -101,68 +101,68 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6 min-w-0">
       {/* Course Header */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm space-y-5 min-w-0">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 min-w-0">
+          <div className="space-y-2 min-w-0">
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F2A5F] dark:text-blue-400 hover:underline"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F2A5F] dark:text-blue-400 hover:underline min-h-[36px]"
             >
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight className="h-4 w-4 shrink-0" />
               العودة لكل المواد
             </button>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
               <span className="font-mono-num font-semibold">{course.code}</span>
               <span aria-hidden="true">·</span>
-              <span>{course.englishName}</span>
+              <span className="truncate">{course.englishName}</span>
               <span aria-hidden="true">·</span>
               <span>{course.departmentScope}</span>
             </div>
 
-            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
+            <h1 className="text-xl sm:text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white text-balance">
               {course.name}
             </h1>
-            <p className="max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            <p className="max-w-3xl text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               {course.description}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="grid grid-cols-3 lg:inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1 w-full lg:w-auto shrink-0">
             <button
               onClick={() => setActiveTab('lessons')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors min-h-[40px] min-w-0 ${
                 activeTab === 'lessons'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <BookOpen className="h-4 w-4" />
-              الشرح ({course.lessons.length})
+              <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <span className="truncate">الشرح ({course.lessons.length})</span>
             </button>
             <button
               onClick={() => setActiveTab('summaries')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors min-h-[40px] min-w-0 ${
                 activeTab === 'summaries'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <FileText className="h-4 w-4" />
-              الملخصات والملفات ({course.summaries.length + courseMaterials.length})
+              <FileText className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <span className="truncate">الملخصات ({course.summaries.length + courseMaterials.length})</span>
             </button>
             <button
               onClick={() => setActiveTab('quizzes')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap min-h-[40px] ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold transition-colors min-h-[40px] min-w-0 ${
                 activeTab === 'quizzes'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-[#0F2A5F] dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <ClipboardCheck className="h-4 w-4" />
-              الكويزات والفاينل (80 سؤال)
+              <ClipboardCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <span className="truncate">الاختبارات (80)</span>
             </button>
           </div>
         </div>
@@ -170,9 +170,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
 
       {/* Tab 1: Lessons */}
       {activeTab === 'lessons' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-4 space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start min-w-0">
+          <div className="lg:col-span-4 space-y-4 min-w-0">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 min-w-0">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3 px-1">
                 محاضرات الشرح المكتوبة
               </h3>
@@ -224,12 +224,12 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 md:p-8 shadow-sm space-y-6">
+          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 sm:p-6 md:p-8 shadow-sm space-y-6 min-w-0">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {course.name} · {activeLesson.duration}
               </p>
-              <h2 className="mt-1 text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
+              <h2 className="mt-1 text-lg sm:text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white text-balance">
                 {activeLesson.title}
               </h2>
             </div>
@@ -260,15 +260,45 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-5">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 sm:p-5">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white mb-2">
-                <Lightbulb className="h-4 w-4 text-amber-600" />
+                <Lightbulb className="h-4 w-4 text-amber-600 shrink-0" />
                 <span>تطبيق عملي ومثال امتحاني</span>
               </div>
               <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-line">
                 {activeLesson.practicalExample}
               </p>
             </div>
+
+            {course.lessons.length > 1 && (
+              <div className="flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+                <button
+                  type="button"
+                  disabled={activeLessonIndex <= 0}
+                  onClick={() => {
+                    setActiveLessonIndex((prev) => Math.max(0, prev - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
+                >
+                  المحاضرة السابقة
+                </button>
+                <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                  {activeLessonIndex + 1} / {course.lessons.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeLessonIndex >= course.lessons.length - 1}
+                  onClick={() => {
+                    setActiveLessonIndex((prev) => Math.min(course.lessons.length - 1, prev + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-40 transition-colors"
+                >
+                  المحاضرة التالية
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

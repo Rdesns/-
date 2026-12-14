@@ -93,26 +93,26 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6 min-w-0">
       {/* Profile & Summary Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
-          <div className="flex items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-            <div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 min-w-0">
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm min-w-0">
+          <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4 min-w-0">
+            <div className="min-w-0">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 الملف الأكاديمي · الفرقة الأولى
               </p>
-              <h1 className="mt-1 text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
+              <h1 className="mt-1 truncate text-lg sm:text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
                 {student.fullName}
               </h1>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+              <p className="mt-1 truncate text-xs text-slate-600 dark:text-slate-300">
                 {DEPARTMENT_LABELS[student.department]} · {student.email}
               </p>
             </div>
 
             <button
               onClick={() => setEditing((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Edit3 className="h-3.5 w-3.5" />
               {editing ? 'إلغاء' : 'تعديل البيانات'}

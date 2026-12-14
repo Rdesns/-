@@ -9,10 +9,12 @@ import {
   GraduationCap,
   Home,
   LogOut,
+  Menu,
   Moon,
   Share2,
   Shield,
   Sun,
+  X,
 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthGate } from './components/AuthGate';
@@ -21,6 +23,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentGradesPage } from './components/StudentGradesPage';
+import { StudyWheelSection } from './components/StudyWheelSection';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
@@ -60,12 +63,22 @@ function MainApp() {
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement'
   >('students');
   const [adminMaterialSubject, setAdminMaterialSubject] = useState<SubjectId>('law');
   const [announcement, setAnnouncement] = useState<{ message: string; active: boolean } | null>(null);
   const [isAdminUser, setIsAdminUser] = useState(false);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser) {
@@ -380,26 +393,51 @@ function MainApp() {
   const openCourse = (subjectId: SubjectId) => {
     setSelectedSubjectId(subjectId);
     setPage('course');
+    setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24 md:pb-10 flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 md:px-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <button
-            onClick={() => setPage('home')}
-            className="text-lg font-extrabold tracking-tight text-[#0F2A5F] dark:text-white whitespace-nowrap shrink-0"
-          >
-            أكاديمية أوسيم
-          </button>
+  const navigateTo = (target: PageView) => {
+    if (target === 'admin') {
+      setAdminInitialTab('students');
+    }
+    setPage(target);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-          {/* Zone 2: Concise Single-Line Navigation Links */}
+  const studentVisibleVideos = videos
+    .filter((v) => v.department === 'all' || v.department === studentProfile.department)
+    .sort((a, b) => a.lectureOrder - b.lectureOrder);
+
+  return (
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 pb-24 md:pb-10 flex flex-col">
+      {/* Top Bar with 3-Line Menu Trigger */}
+      <header className="sticky top-0 z-30 w-full border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-3 sm:gap-6 px-3.5 sm:px-6 md:px-8">
+          {/* Zone 1: 3-Line Menu + Brand Wordmark */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="فتح قائمة التنقل"
+              title="القائمة"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <button
+              onClick={() => navigateTo('home')}
+              className="truncate text-base sm:text-lg font-extrabold tracking-tight text-[#0F2A5F] dark:text-white whitespace-nowrap"
+            >
+              أكاديمية أوسيم
+            </button>
+          </div>
+
+          {/* Zone 2: Concise Single-Line Desktop Navigation Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
             <button
-              onClick={() => setPage('home')}
+              onClick={() => navigateTo('home')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'home' || page === 'course'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
@@ -409,7 +447,7 @@ function MainApp() {
               المواد الدراسية
             </button>
             <button
-              onClick={() => setPage('videos')}
+              onClick={() => navigateTo('videos')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'videos'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
@@ -419,7 +457,7 @@ function MainApp() {
               فيديوهات الشرح
             </button>
             <button
-              onClick={() => setPage('grades')}
+              onClick={() => navigateTo('grades')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'grades'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
@@ -429,10 +467,7 @@ function MainApp() {
               درجاتي وحسابي
             </button>
             <button
-              onClick={() => {
-                setAdminInitialTab('students');
-                setPage('admin');
-              }}
+              onClick={() => navigateTo('admin')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'admin'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
@@ -443,20 +478,21 @@ function MainApp() {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action Cluster */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Compact Action Cluster */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => setShowShareModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 sm:px-3 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0"
               title="مشاركة رابط المنصة مع الدفعة"
+              aria-label="مشاركة رابط المنصة مع الدفعة"
             >
-              <Share2 className="h-3.5 w-3.5" />
+              <Share2 className="h-4 w-4" />
               <span className="hidden sm:inline">مشاركة للدفعة</span>
             </button>
             <PWAInstallButton />
             <button
               onClick={() => setDarkMode((d) => !d)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="تبديل الوضع الليلي"
               title="تبديل المظهر"
             >
@@ -464,9 +500,11 @@ function MainApp() {
             </button>
             <button
               onClick={() => signOut(auth)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-2.5 sm:px-3.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap shrink-0"
+              aria-label="تسجيل الخروج"
+              title="تسجيل الخروج"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">خروج</span>
             </button>
           </div>
@@ -475,18 +513,18 @@ function MainApp() {
 
       {/* Platform Announcement Banner */}
       {announcement?.active && announcement?.message?.trim() && (
-        <div className="border-b border-amber-300 dark:border-amber-800 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400 text-slate-950 px-4 py-2.5 shadow-sm">
-          <div className="mx-auto flex max-w-7xl items-center justify-center gap-2.5 text-center text-xs md:text-sm font-bold">
-            <span className="shrink-0 rounded-md bg-slate-950 px-2 py-0.5 text-[11px] font-extrabold text-amber-300">
-              إشعار هام
+        <div className="w-full border-b border-amber-200/80 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/45 text-amber-950 dark:text-amber-100 px-3.5 py-2">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-center gap-2 text-center text-xs sm:text-sm font-medium min-w-0">
+            <span className="shrink-0 rounded-md bg-amber-500/20 dark:bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:text-amber-200">
+              إشعار
             </span>
-            <span className="leading-relaxed">{announcement.message}</span>
+            <span className="min-w-0 break-words leading-relaxed">{announcement.message}</span>
           </div>
         </div>
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-8">
+      <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 px-3.5 py-5 sm:px-6 md:px-8 md:py-8">
         {page === 'home' && (
           <div className="space-y-8">
             {/* Academic Hero Split */}
@@ -568,6 +606,9 @@ function MainApp() {
                 </p>
               </div>
             </section>
+
+            {/* Interactive 5-Subject Study Wheel */}
+            <StudyWheelSection onSelectCourse={openCourse} />
 
             {/* 5 Subjects Grid */}
             <section className="space-y-4">
@@ -694,10 +735,10 @@ function MainApp() {
       </footer>
 
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics <= 15% Viewport Cap) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md pb-safe">
         <div className="grid grid-cols-4 h-16 items-center">
           <button
-            onClick={() => setPage('home')}
+            onClick={() => navigateTo('home')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'home' || page === 'course'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
@@ -705,11 +746,11 @@ function MainApp() {
             }`}
           >
             <Home className="h-5 w-5" />
-            <span className="text-[10px]">المواد</span>
+            <span className="text-[11px]">المواد</span>
           </button>
 
           <button
-            onClick={() => setPage('videos')}
+            onClick={() => navigateTo('videos')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'videos'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
@@ -717,11 +758,11 @@ function MainApp() {
             }`}
           >
             <Film className="h-5 w-5" />
-            <span className="text-[10px]">الفيديوهات</span>
+            <span className="text-[11px]">الفيديوهات</span>
           </button>
 
           <button
-            onClick={() => setPage('grades')}
+            onClick={() => navigateTo('grades')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'grades'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
@@ -729,14 +770,11 @@ function MainApp() {
             }`}
           >
             <Award className="h-5 w-5" />
-            <span className="text-[10px]">درجاتي</span>
+            <span className="text-[11px]">درجاتي</span>
           </button>
 
           <button
-            onClick={() => {
-              setAdminInitialTab('students');
-              setPage('admin');
-            }}
+            onClick={() => navigateTo('admin')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'admin'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
@@ -744,14 +782,172 @@ function MainApp() {
             }`}
           >
             <Shield className="h-5 w-5" />
-            <span className="text-[10px]">الأدمن</span>
+            <span className="text-[11px]">الأدمن</span>
           </button>
         </div>
       </nav>
 
+      {/* Slide-Over 3-Line Navigation Drawer */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-start bg-slate-950/60 backdrop-blur-xs"
+          onClick={() => setDrawerOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="قائمة التنقل الرئيسية"
+        >
+          <aside
+            className="flex h-full w-80 max-w-[85vw] flex-col border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 px-5 py-4">
+              <div className="min-w-0">
+                <p className="truncate text-base font-extrabold text-[#0F2A5F] dark:text-white">
+                  أكاديمية أوسيم
+                </p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {studentProfile.fullName} · {DEPARTMENT_LABELS[studentProfile.department]}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 dark:text-slate-300"
+                aria-label="إغلاق القائمة"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Drawer Scrollable Links */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6">
+              <div className="space-y-1">
+                <p className="px-2 pb-1 text-[11px] font-bold text-slate-400 dark:text-slate-500">
+                  التنقل الرئيسي
+                </p>
+                <button
+                  onClick={() => navigateTo('home')}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'home'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Home className="h-4 w-4 shrink-0" />
+                  <span>الرئيسية والمواد الدراسية</span>
+                </button>
+                <button
+                  onClick={() => navigateTo('videos')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'videos'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Film className="h-4 w-4 shrink-0" />
+                    <span>فيديوهات الشرح</span>
+                  </span>
+                  <span className="font-mono-num text-xs opacity-75">{videos.length}</span>
+                </button>
+                <button
+                  onClick={() => navigateTo('grades')}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'grades'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Award className="h-4 w-4 shrink-0" />
+                  <span>درجاتي وحسابي</span>
+                </button>
+                <button
+                  onClick={() => navigateTo('admin')}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'admin'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Shield className="h-4 w-4 shrink-0" />
+                  <span>صفحة الأدمن</span>
+                </button>
+              </div>
+
+              <div className="space-y-1 border-t border-slate-100 dark:border-slate-800 pt-4">
+                <p className="px-2 pb-1 text-[11px] font-bold text-slate-400 dark:text-slate-500">
+                  الوصول السريع للمواد
+                </p>
+                {COURSES.map((course) => {
+                  const isActiveCourse = page === 'course' && selectedSubjectId === course.id;
+                  return (
+                    <button
+                      key={course.id}
+                      onClick={() => openCourse(course.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition-colors ${
+                        isActiveCourse
+                          ? 'bg-[#0F2A5F]/10 text-[#0F2A5F] dark:bg-blue-950/60 dark:text-blue-300'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <BookOpen className="h-4 w-4 shrink-0 opacity-75" />
+                        <span className="truncate">{course.name}</span>
+                      </span>
+                      <span className="font-mono-num text-[10px] opacity-60 shrink-0">
+                        {course.code}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Drawer Footer Actions */}
+            <div className="border-t border-slate-100 dark:border-slate-800 p-4 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    setShowShareModal(true);
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 py-2.5 text-xs font-bold text-emerald-800 dark:text-emerald-300"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  مشاركة للدفعة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((d) => !d)}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                  {darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => signOut(auth)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                تسجيل الخروج
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Embedded Video Server Modal */}
       {activeVideo && (
-        <VideoPlayerModal video={activeVideo} onClose={() => setActiveVideo(null)} />
+        <VideoPlayerModal
+          video={activeVideo}
+          playlist={studentVisibleVideos}
+          onSelectVideo={(vid) => setActiveVideo(vid)}
+          onClose={() => setActiveVideo(null)}
+        />
       )}
 
       {/* Share Platform with Batch Modal */}
