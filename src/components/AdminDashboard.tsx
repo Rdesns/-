@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { sendEmailVerification, signInWithPopup, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -24,13 +24,13 @@ import {
   Link2,
   Lock,
   LogOut,
+  Megaphone,
   MessageCircle,
   Play,
   Plus,
   Search,
   Share2,
   ShieldAlert,
-  Megaphone,
   Trash2,
   Upload,
   Users,
@@ -39,9 +39,11 @@ import {
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  auth,
   db,
   FIELD_LIMITS,
   getFriendlyFirestoreErrorMessage,
+  googleProvider,
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
@@ -59,33 +61,20 @@ import {
   VideoServerType,
 } from '../types';
 
-const LOCAL_ADMIN_AUTH_KEY = 'awsim_local_admin_auth_v1';
-
 interface AdminUserRecord {
   uid: string;
   email: string;
   fullName: string;
   addedBy: string;
   createdAt?: unknown;
+  adminDocIds: string[];
+  emailDocIds: string[];
 }
 
-interface LocalAdminAuthRecord {
+interface SharedAdminPasscodeRecord {
   salt: string;
   hash: string;
-}
-
-function readLocalAdminAuth(): LocalAdminAuthRecord | null {
-  try {
-    const raw = localStorage.getItem(LOCAL_ADMIN_AUTH_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LocalAdminAuthRecord>;
-    if (typeof parsed.salt === 'string' && typeof parsed.hash === 'string') {
-      return { salt: parsed.salt, hash: parsed.hash };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  updatedBy?: string;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -139,7 +128,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onPlayVideo,
   onOpenShare,
 }) => {
-  // Server-verified Bearer token (or 'local-verified' in static Vercel mode), kept strictly in React memory
+  // Shared Admin Dashboard Passcode Gate (required for developer + all appointed supervisors)
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [sharedPasscodeRecord, setSharedPasscodeRecord] = useState<SharedAdminPasscodeRecord | null>(null);
+  const [loadingPasscodeConfig, setLoadingPasscodeConfig] = useState(false);
+  const [sharedPasscodeInput, setSharedPasscodeInput] = useState('');
+  const [confirmSharedPasscodeInput, setConfirmSharedPasscodeInput] = useState('');
+  const [sharedGateError, setSharedGateError] = useState('');
+  const [sharedGateBusy, setSharedGateBusy] = useState(false);
+
+  // Server-verified Bearer token for direct file upload endpoints, kept strictly in React memory
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
   const [serverConfigured, setServerConfigured] = useState<boolean | null>(null);
@@ -157,11 +155,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adminsList, setAdminsList] = useState<AdminUserRecord[]>([]);
   const [checkingAdmin, setCheckingAdmin] = useState<boolean>(true);
   const [isFirebaseAdminEmail, setIsFirebaseAdminEmail] = useState<boolean>(false);
+  const [needsAdminVerification, setNeedsAdminVerification] = useState<boolean>(false);
+  const [verifyingActionBusy, setVerifyingActionBusy] = useState<boolean>(false);
+  const [verificationNotice, setVerificationNotice] = useState<string>('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminName, setNewAdminName] = useState('');
   const [adminAddError, setAdminAddError] = useState('');
   const [adminAddSuccess, setAdminAddSuccess] = useState('');
   const [addingAdmin, setAddingAdmin] = useState(false);
+  const [removingAdminKey, setRemovingAdminKey] = useState<string | null>(null);
+
+  // Change shared passcode inside TAB 5
+  const [newSharedPasscode, setNewSharedPasscode] = useState('');
+  const [confirmNewSharedPasscode, setConfirmNewSharedPasscode] = useState('');
+  const [passcodeUpdateMsg, setPasscodeUpdateMsg] = useState('');
+  const [passcodeUpdateErr, setPasscodeUpdateErr] = useState('');
+  const [updatingSharedPasscode, setUpdatingSharedPasscode] = useState(false);
 
   // Announcement settings state
   const [announcementMsg, setAnnouncementMsg] = useState('');
@@ -225,54 +234,106 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setMatSubject(initialMaterialSubject);
   }, [initialMaterialSubject]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const verifyAdminAccess = async () => {
-      setCheckingAdmin(true);
-      const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
-      if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
-        if (!cancelled) {
-          setIsFirebaseAdminEmail(true);
-          setCheckingAdmin(false);
-        }
+  const verifyAdminAccess = useCallback(async () => {
+    setCheckingAdmin(true);
+    const currentUser = auth.currentUser ?? firebaseUser;
+    const lowerEmail = (currentUser.email || '').trim().toLowerCase();
+
+    if (currentUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      setIsFirebaseAdminEmail(true);
+      setNeedsAdminVerification(false);
+      setCheckingAdmin(false);
+      return;
+    }
+
+    try {
+      const uidSnap = await getDoc(doc(db, 'admins', currentUser.uid));
+      if (uidSnap.exists()) {
+        setIsFirebaseAdminEmail(true);
+        setNeedsAdminVerification(false);
+        setCheckingAdmin(false);
         return;
       }
+    } catch {
+      // ignore single-doc lookup error
+    }
+
+    if (lowerEmail && !lowerEmail.includes('/')) {
       try {
-        const uidSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
-        if (uidSnap.exists()) {
-          if (!cancelled) {
+        const emailSnap = await getDoc(doc(db, 'adminEmails', lowerEmail));
+        if (emailSnap.exists() || lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+          if (currentUser.emailVerified) {
             setIsFirebaseAdminEmail(true);
-            setCheckingAdmin(false);
+            setNeedsAdminVerification(false);
+          } else {
+            setIsFirebaseAdminEmail(false);
+            setNeedsAdminVerification(true);
           }
+          setCheckingAdmin(false);
           return;
         }
       } catch {
-        // ignore single-doc lookup error
+        // ignore
       }
-      if (firebaseUser.emailVerified && lowerEmail) {
-        try {
-          const emailSnap = await getDoc(doc(db, 'adminEmails', lowerEmail));
-          if (emailSnap.exists()) {
-            if (!cancelled) {
-              setIsFirebaseAdminEmail(true);
-              setCheckingAdmin(false);
-            }
-            return;
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (!cancelled) {
-        setIsFirebaseAdminEmail(false);
-        setCheckingAdmin(false);
-      }
-    };
+    }
+
+    if (lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() && !currentUser.emailVerified) {
+      setIsFirebaseAdminEmail(false);
+      setNeedsAdminVerification(true);
+      setCheckingAdmin(false);
+      return;
+    }
+
+    setIsFirebaseAdminEmail(false);
+    setNeedsAdminVerification(false);
+    setCheckingAdmin(false);
+  }, [firebaseUser]);
+
+  useEffect(() => {
+    setAdminUnlocked(false);
+    setSharedPasscodeInput('');
+    setConfirmSharedPasscodeInput('');
+    setSharedGateError('');
     void verifyAdminAccess();
-    return () => {
-      cancelled = true;
-    };
-  }, [firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified]);
+  }, [verifyAdminAccess]);
+
+  const loadSharedPasscodeConfig = useCallback(async () => {
+    setLoadingPasscodeConfig(true);
+    setSharedGateError('');
+    try {
+      const snap = await getDoc(doc(db, 'adminSecurity', 'passcode'));
+      if (snap.exists()) {
+        const data = snap.data() as Partial<SharedAdminPasscodeRecord>;
+        if (typeof data.salt === 'string' && typeof data.hash === 'string') {
+          setSharedPasscodeRecord({
+            salt: data.salt,
+            hash: data.hash,
+            updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+          });
+        } else {
+          setSharedPasscodeRecord(null);
+        }
+      } else {
+        setSharedPasscodeRecord(null);
+      }
+    } catch (err) {
+      logFirestoreError(err, OperationType.GET, 'adminSecurity/passcode');
+      setSharedGateError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحميل إعدادات كلمة سر لوحة الإدارة.')
+      );
+    } finally {
+      setLoadingPasscodeConfig(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!checkingAdmin && isFirebaseAdminEmail) {
+      void loadSharedPasscodeConfig();
+    } else if (!checkingAdmin && !isFirebaseAdminEmail) {
+      setSharedPasscodeRecord(null);
+      setAdminUnlocked(false);
+    }
+  }, [checkingAdmin, isFirebaseAdminEmail, loadSharedPasscodeConfig]);
 
   useEffect(() => {
     const fetchAnnouncementSettings = async () => {
@@ -321,14 +382,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const checkStatus = async () => {
       try {
         const headers: Record<string, string> = {};
-        if (adminToken && adminToken !== 'local-verified') {
+        if (adminToken) {
           headers.Authorization = `Bearer ${adminToken}`;
         }
         const res = await fetch('/api/admin/status', { headers });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
           setApiAvailable(false);
-          setServerConfigured(readLocalAdminAuth() !== null);
+          setServerConfigured(false);
           return;
         }
         const data = (await res.json()) as {
@@ -337,17 +398,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         };
         if (typeof data.isConfigured !== 'boolean') {
           setApiAvailable(false);
-          setServerConfigured(readLocalAdminAuth() !== null);
+          setServerConfigured(false);
           return;
         }
         setApiAvailable(true);
         setServerConfigured(data.isConfigured);
-        if (adminToken && adminToken !== 'local-verified' && !data.authenticated) {
+        if (adminToken && !data.authenticated) {
           setAdminToken(null);
         }
       } catch {
         setApiAvailable(false);
-        setServerConfigured(readLocalAdminAuth() !== null);
+        setServerConfigured(false);
       }
     };
     void checkStatus();
@@ -361,27 +422,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [apiAvailable]);
 
   const fetchMergedAdmins = async (knownStudents: StudentProfile[] = students) => {
-    const byEmail = new Map<string, AdminUserRecord>();
+    const mergedMap = new Map<string, AdminUserRecord>();
+    let fetchErr: unknown = null;
+
+    const upsertRecord = (
+      key: string,
+      patch: {
+        uid?: string;
+        email?: string;
+        fullName?: string;
+        addedBy?: string;
+        createdAt?: unknown;
+        adminDocId?: string;
+        emailDocId?: string;
+      }
+    ) => {
+      const existing = mergedMap.get(key);
+      if (existing) {
+        if (!existing.uid && patch.uid) existing.uid = patch.uid;
+        if (!existing.email && patch.email) existing.email = patch.email;
+        if ((!existing.fullName || existing.fullName === 'مشرف مساعد') && patch.fullName) {
+          existing.fullName = patch.fullName;
+        }
+        if (!existing.addedBy && patch.addedBy) existing.addedBy = patch.addedBy;
+        if (patch.adminDocId && !existing.adminDocIds.includes(patch.adminDocId)) {
+          existing.adminDocIds.push(patch.adminDocId);
+        }
+        if (patch.emailDocId && !existing.emailDocIds.includes(patch.emailDocId)) {
+          existing.emailDocIds.push(patch.emailDocId);
+        }
+        return;
+      }
+      mergedMap.set(key, {
+        uid: patch.uid || '',
+        email: patch.email || '',
+        fullName: patch.fullName || 'مشرف مساعد',
+        addedBy: patch.addedBy || 'developer',
+        createdAt: patch.createdAt,
+        adminDocIds: patch.adminDocId ? [patch.adminDocId] : [],
+        emailDocIds: patch.emailDocId ? [patch.emailDocId] : [],
+      });
+    };
+
     try {
-      const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
+      const aSnap = await getDocs(query(collection(db, 'admins'), limit(100)));
       for (const docSnap of aSnap.docs) {
-        const adm = docSnap.data() as AdminUserRecord;
-        const emailLower = (adm.email || '').trim().toLowerCase();
+        const adm = docSnap.data() as Partial<AdminUserRecord>;
+        const rawEmail = (adm.email || '').trim().toLowerCase();
+        const docUid = (adm.uid || docSnap.id || '').trim();
+
         // Auto-migrate any legacy adm_... record to exact UID + adminEmails
-        if (adm.uid && adm.uid.startsWith('adm_') && emailLower) {
+        if (docSnap.id.startsWith('adm_') && rawEmail && !rawEmail.includes('/')) {
           try {
-            const emailDocRef = doc(db, 'adminEmails', emailLower);
+            const emailDocRef = doc(db, 'adminEmails', rawEmail);
             const emailExisting = await getDoc(emailDocRef);
             if (!emailExisting.exists()) {
               await setDoc(emailDocRef, {
-                email: emailLower,
+                email: rawEmail,
                 fullName: adm.fullName || 'مشرف مساعد',
                 addedBy: adm.addedBy || firebaseUser.email || 'developer',
                 createdAt: serverTimestamp(),
               });
             }
             const matchedStudent = knownStudents.find(
-              (s) => (s.email || '').trim().toLowerCase() === emailLower
+              (s) => (s.email || '').trim().toLowerCase() === rawEmail
             );
             if (matchedStudent && matchedStudent.uid) {
               const uidDocRef = doc(db, 'admins', matchedStudent.uid);
@@ -389,58 +493,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               if (!uidExisting.exists()) {
                 await setDoc(uidDocRef, {
                   uid: matchedStudent.uid,
-                  email: emailLower,
+                  email: rawEmail,
                   fullName: adm.fullName || matchedStudent.fullName,
                   addedBy: adm.addedBy || firebaseUser.email || 'developer',
                   createdAt: serverTimestamp(),
                 });
               }
-              byEmail.set(emailLower, {
+              upsertRecord(`email:${rawEmail}`, {
                 uid: matchedStudent.uid,
-                email: emailLower,
+                email: rawEmail,
                 fullName: adm.fullName || matchedStudent.fullName,
                 addedBy: adm.addedBy || firebaseUser.email || 'developer',
+                adminDocId: matchedStudent.uid,
+                emailDocId: rawEmail,
+              });
+            } else {
+              upsertRecord(`email:${rawEmail}`, {
+                email: rawEmail,
+                fullName: adm.fullName || 'مشرف مساعد',
+                addedBy: adm.addedBy || firebaseUser.email || 'developer',
+                emailDocId: rawEmail,
               });
             }
             await deleteDoc(doc(db, 'admins', docSnap.id));
             continue;
           } catch {
-            // keep legacy entry in memory if migration fails
+            // Fall through and register the legacy docId so it can still be removed manually
           }
         }
-        if (emailLower) {
-          byEmail.set(emailLower, adm);
-        }
+
+        const key = rawEmail ? `email:${rawEmail}` : `uid:${docSnap.id}`;
+        upsertRecord(key, {
+          uid: docUid,
+          email: rawEmail,
+          fullName: adm.fullName,
+          addedBy: adm.addedBy,
+          createdAt: adm.createdAt,
+          adminDocId: docSnap.id,
+        });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logFirestoreError(err, OperationType.LIST, 'admins');
+      fetchErr = fetchErr ?? err;
     }
 
     try {
-      const eSnap = await getDocs(query(collection(db, 'adminEmails'), limit(50)));
+      const eSnap = await getDocs(query(collection(db, 'adminEmails'), limit(100)));
       for (const docSnap of eSnap.docs) {
         const inv = docSnap.data() as {
-          email: string;
-          fullName: string;
-          addedBy: string;
+          email?: string;
+          fullName?: string;
+          addedBy?: string;
           createdAt?: unknown;
         };
         const emailLower = (inv.email || docSnap.id).trim().toLowerCase();
-        if (!byEmail.has(emailLower)) {
-          byEmail.set(emailLower, {
-            uid: '',
-            email: emailLower,
-            fullName: inv.fullName || 'مشرف مساعد',
-            addedBy: inv.addedBy || 'developer',
-            createdAt: inv.createdAt,
-          });
-        }
+        const matchedStudent = knownStudents.find(
+          (s) => (s.email || '').trim().toLowerCase() === emailLower
+        );
+        upsertRecord(`email:${emailLower}`, {
+          uid: matchedStudent?.uid || '',
+          email: emailLower,
+          fullName: inv.fullName || matchedStudent?.fullName || 'مشرف مساعد',
+          addedBy: inv.addedBy || 'developer',
+          createdAt: inv.createdAt,
+          emailDocId: docSnap.id,
+        });
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logFirestoreError(err, OperationType.LIST, 'adminEmails');
+      fetchErr = fetchErr ?? err;
     }
 
-    setAdminsList(Array.from(byEmail.values()));
+    if (fetchErr) {
+      setAdminAddError(
+        getFriendlyFirestoreErrorMessage(fetchErr, 'تعذر تحميل قائمة المشرفين من قاعدة البيانات.')
+      );
+    }
+
+    const list = Array.from(mergedMap.values()).filter(
+      (a) => a.email.toLowerCase() !== ADMIN_BOOTSTRAP_EMAIL.toLowerCase()
+    );
+    setAdminsList(list);
   };
 
   const loadAdminRecords = async () => {
@@ -517,6 +650,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    if (emailClean === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      setAdminAddError('هذا هو حساب المطور الأساسي وهو أدمن بالفعل.');
+      return;
+    }
+
     setAddingAdmin(true);
     try {
       const matchedStudent = students.find(
@@ -525,21 +663,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const emailDocRef = doc(db, 'adminEmails', emailClean);
       const emailSnap = await getDoc(emailDocRef);
-      if (emailSnap.exists()) {
-        await setDoc(emailDocRef, {
-          email: emailClean,
-          fullName: matchedStudent ? matchedStudent.fullName : nameClean,
-          addedBy: firebaseUser.email || 'developer',
-          createdAt: emailSnap.data().createdAt ?? serverTimestamp(),
-        });
-      } else {
-        await setDoc(emailDocRef, {
-          email: emailClean,
-          fullName: matchedStudent ? matchedStudent.fullName : nameClean,
-          addedBy: firebaseUser.email || 'developer',
-          createdAt: serverTimestamp(),
-        });
-      }
+      await setDoc(emailDocRef, {
+        email: emailClean,
+        fullName: matchedStudent ? matchedStudent.fullName : nameClean,
+        addedBy: firebaseUser.email || 'developer',
+        createdAt: emailSnap.exists()
+          ? emailSnap.data().createdAt ?? serverTimestamp()
+          : serverTimestamp(),
+      });
 
       if (matchedStudent && matchedStudent.uid) {
         const uidDocRef = doc(db, 'admins', matchedStudent.uid);
@@ -570,20 +701,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleRemoveAdmin = async (adm: AdminUserRecord) => {
     setAdminAddError('');
     setAdminAddSuccess('');
+
+    const admEmailLower = (adm.email || '').trim().toLowerCase();
+    if (admEmailLower === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      setAdminAddError('لا يمكن إزالة صلاحية المطور الأساسي للمنصة.');
+      return;
+    }
+
+    if (
+      (adm.uid && adm.uid === firebaseUser.uid) ||
+      (admEmailLower && admEmailLower === (firebaseUser.email || '').trim().toLowerCase())
+    ) {
+      setAdminAddError('لا يمكنك إزالة صلاحية حسابك الحالي أثناء فتح لوحة الإدارة.');
+      return;
+    }
+
+    const rowKey = adm.uid || admEmailLower || adm.adminDocIds[0] || adm.emailDocIds[0] || 'removing';
+    setRemovingAdminKey(rowKey);
+
     try {
-      if (adm.uid) {
-        await deleteDoc(doc(db, 'admins', adm.uid));
+      const adminIdsToDelete = new Set<string>(adm.adminDocIds);
+      if (adm.uid && FIELD_LIMITS.ID_PATTERN.test(adm.uid)) {
+        adminIdsToDelete.add(adm.uid);
       }
-      if (adm.email) {
-        await deleteDoc(doc(db, 'adminEmails', adm.email.trim().toLowerCase()));
+
+      const emailIdsToDelete = new Set<string>(adm.emailDocIds);
+      if (admEmailLower && admEmailLower.length >= 3 && !admEmailLower.includes('/')) {
+        emailIdsToDelete.add(admEmailLower);
       }
+
+      for (const st of students) {
+        const stEmail = (st.email || '').trim().toLowerCase();
+        if (
+          (adm.uid && st.uid === adm.uid) ||
+          (admEmailLower && stEmail === admEmailLower)
+        ) {
+          if (st.uid && FIELD_LIMITS.ID_PATTERN.test(st.uid)) {
+            adminIdsToDelete.add(st.uid);
+          }
+          if (stEmail && stEmail.length >= 3 && !stEmail.includes('/')) {
+            emailIdsToDelete.add(stEmail);
+          }
+        }
+      }
+
+      for (const docId of adminIdsToDelete) {
+        if (FIELD_LIMITS.ID_PATTERN.test(docId)) {
+          await deleteDoc(doc(db, 'admins', docId));
+        }
+      }
+
+      for (const emailId of emailIdsToDelete) {
+        if (emailId.length >= 3 && emailId.length <= 150 && !emailId.includes('/')) {
+          await deleteDoc(doc(db, 'adminEmails', emailId));
+        }
+      }
+
       setAdminsList((prev) =>
-        prev.filter((a) => a.email.toLowerCase() !== adm.email.toLowerCase())
+        prev.filter((a) => {
+          const sameUid = Boolean(adm.uid && a.uid && a.uid === adm.uid);
+          const sameEmail = Boolean(admEmailLower && a.email.toLowerCase() === admEmailLower);
+          return !sameUid && !sameEmail;
+        })
       );
-      setAdminAddSuccess('تمت إزالة صلاحية المشرف بنجاح.');
+      setAdminAddSuccess(`تمت إزالة صلاحية الأدمن عن ${adm.fullName || adm.email} بنجاح.`);
+      await fetchMergedAdmins(students);
     } catch (err) {
-      logFirestoreError(err, OperationType.DELETE, `admins/${adm.uid || adm.email}`);
-      setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف المشرف.'));
+      logFirestoreError(err, OperationType.DELETE, `admins/${adm.uid || admEmailLower}`);
+      setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر إزالة المشرف. تأكد من صلاحية حسابك.'));
+    } finally {
+      setRemovingAdminKey(null);
     }
   };
 
@@ -643,18 +830,159 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   useEffect(() => {
-    if (adminToken && isFirebaseAdminEmail) {
+    if (!checkingAdmin && isFirebaseAdminEmail && adminUnlocked) {
       void loadAdminRecords();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adminToken, isFirebaseAdminEmail]);
+  }, [checkingAdmin, isFirebaseAdminEmail, adminUnlocked]);
+
+  const trySyncServerToken = async (passcode: string) => {
+    if (apiAvailable !== true) return;
+    try {
+      const endpoint = serverConfigured === false ? '/api/admin/setup' : '/api/admin/verify';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { token?: string };
+      if (data.token) {
+        setAdminToken(data.token);
+        setServerConfigured(true);
+      }
+    } catch {
+      // Optional server upload token sync; never blocks Firestore-verified admin access
+    }
+  };
+
+  const handleSetupSharedPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSharedGateError('');
+    const trimmed = sharedPasscodeInput.trim();
+    if (trimmed.length < 6) {
+      setSharedGateError('يجب أن تتكون كلمة سر لوحة الإدارة من 6 أحرف على الأقل.');
+      return;
+    }
+    if (trimmed !== confirmSharedPasscodeInput.trim()) {
+      setSharedGateError('كلمتا السر غير متطابقتين.');
+      return;
+    }
+
+    setSharedGateBusy(true);
+    try {
+      const salt = createRandomSalt();
+      const hash = await sha256Hex(`${salt}:${trimmed}`);
+      const updatedBy = (firebaseUser.email || firebaseUser.uid || 'admin').slice(0, 150);
+      await setDoc(doc(db, 'adminSecurity', 'passcode'), {
+        salt,
+        hash,
+        updatedBy,
+        updatedAt: serverTimestamp(),
+      });
+      setSharedPasscodeRecord({ salt, hash, updatedBy });
+      setAdminUnlocked(true);
+      setSharedPasscodeInput('');
+      setConfirmSharedPasscodeInput('');
+      void trySyncServerToken(trimmed);
+    } catch (err) {
+      logFirestoreError(err, OperationType.WRITE, 'adminSecurity/passcode');
+      setSharedGateError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر حفظ كلمة سر لوحة الإدارة.')
+      );
+    } finally {
+      setSharedGateBusy(false);
+    }
+  };
+
+  const handleUnlockSharedPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSharedGateError('');
+    const trimmed = sharedPasscodeInput.trim();
+    if (!trimmed) {
+      setSharedGateError('يرجى إدخال كلمة سر لوحة الإدارة.');
+      return;
+    }
+    if (!sharedPasscodeRecord) {
+      setSharedGateError('لم يتم تعيين كلمة سر لوحة الإدارة بعد.');
+      return;
+    }
+
+    setSharedGateBusy(true);
+    try {
+      const attemptHash = await sha256Hex(`${sharedPasscodeRecord.salt}:${trimmed}`);
+      if (attemptHash !== sharedPasscodeRecord.hash) {
+        setSharedGateError('كلمة سر لوحة الإدارة غير صحيحة.');
+        return;
+      }
+      setAdminUnlocked(true);
+      setSharedPasscodeInput('');
+      void trySyncServerToken(trimmed);
+    } catch {
+      setSharedGateError('تعذر التحقق من كلمة السر، حاول مرة أخرى.');
+    } finally {
+      setSharedGateBusy(false);
+    }
+  };
+
+  const handleUpdateSharedPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeUpdateErr('');
+    setPasscodeUpdateMsg('');
+    const trimmed = newSharedPasscode.trim();
+    if (trimmed.length < 6) {
+      setPasscodeUpdateErr('يجب أن تتكون كلمة السر الجديدة من 6 أحرف على الأقل.');
+      return;
+    }
+    if (trimmed !== confirmNewSharedPasscode.trim()) {
+      setPasscodeUpdateErr('كلمتا السر غير متطابقتين.');
+      return;
+    }
+
+    setUpdatingSharedPasscode(true);
+    try {
+      const salt = createRandomSalt();
+      const hash = await sha256Hex(`${salt}:${trimmed}`);
+      const updatedBy = (firebaseUser.email || firebaseUser.uid || 'admin').slice(0, 150);
+      await setDoc(doc(db, 'adminSecurity', 'passcode'), {
+        salt,
+        hash,
+        updatedBy,
+        updatedAt: serverTimestamp(),
+      });
+      setSharedPasscodeRecord({ salt, hash, updatedBy });
+      setNewSharedPasscode('');
+      setConfirmNewSharedPasscode('');
+      setPasscodeUpdateMsg(
+        'تم تحديث كلمة سر لوحة الإدارة بنجاح! تسري كلمة السر الجديدة فوراً على جميع المشرفين.'
+      );
+    } catch (err) {
+      logFirestoreError(err, OperationType.WRITE, 'adminSecurity/passcode');
+      setPasscodeUpdateErr(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحديث كلمة سر لوحة الإدارة.')
+      );
+    } finally {
+      setUpdatingSharedPasscode(false);
+    }
+  };
+
+  const handleLockAdminPanel = () => {
+    setAdminUnlocked(false);
+    setAdminToken(null);
+    setSharedPasscodeInput('');
+    setConfirmSharedPasscodeInput('');
+    setSharedGateError('');
+    setPasscodeInput('');
+    setConfirmPasscodeInput('');
+    setGateError('');
+  };
 
   const handleSetupPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     setGateError('');
     const trimmed = passcodeInput.trim();
     if (trimmed.length < 6) {
-      setGateError('يجب أن تتكون كلمة سر الإدارة من 6 أحرف على الأقل.');
+      setGateError('يجب أن تتكون كلمة سر السيرفر من 6 أحرف على الأقل.');
       return;
     }
     if (trimmed !== confirmPasscodeInput.trim()) {
@@ -663,17 +991,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     setGateBusy(true);
     try {
-      if (apiAvailable === false) {
-        const salt = createRandomSalt();
-        const hash = await sha256Hex(`${salt}:${trimmed}`);
-        localStorage.setItem(LOCAL_ADMIN_AUTH_KEY, JSON.stringify({ salt, hash }));
-        setAdminToken('local-verified');
-        setServerConfigured(true);
-        setPasscodeInput('');
-        setConfirmPasscodeInput('');
-        return;
-      }
-
       const res = await fetch('/api/admin/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -681,7 +998,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
-        setGateError(data.error || 'تعذر حفظ كلمة سر الإدارة.');
+        setGateError(data.error || 'تعذر حفظ كلمة سر السيرفر.');
         return;
       }
       setAdminToken(data.token);
@@ -700,28 +1017,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGateError('');
     const trimmed = passcodeInput.trim();
     if (!trimmed) {
-      setGateError('يرجى إدخال كلمة سر الإدارة.');
+      setGateError('يرجى إدخال كلمة سر السيرفر.');
       return;
     }
     setGateBusy(true);
     try {
-      if (apiAvailable === false) {
-        const stored = readLocalAdminAuth();
-        if (!stored) {
-          setServerConfigured(false);
-          setGateError('يرجى تعيين كلمة سر لهذا المتصفح أولاً.');
-          return;
-        }
-        const attemptHash = await sha256Hex(`${stored.salt}:${trimmed}`);
-        if (attemptHash !== stored.hash) {
-          setGateError('كلمة سر الإدارة غير صحيحة.');
-          return;
-        }
-        setAdminToken('local-verified');
-        setPasscodeInput('');
-        return;
-      }
-
       const res = await fetch('/api/admin/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -729,7 +1029,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
-        setGateError(data.error || 'كلمة سر الإدارة غير صحيحة.');
+        setGateError(data.error || 'كلمة سر السيرفر غير صحيحة.');
         return;
       }
       setAdminToken(data.token);
@@ -739,18 +1039,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setGateBusy(false);
     }
-  };
-
-  const handleResetLocalPasscode = () => {
-    try {
-      localStorage.removeItem(LOCAL_ADMIN_AUTH_KEY);
-    } catch {
-      // ignore storage error
-    }
-    setServerConfigured(false);
-    setPasscodeInput('');
-    setConfirmPasscodeInput('');
-    setGateError('');
   };
 
   const handleAddVideo = async (e: React.FormEvent) => {
@@ -1197,8 +1485,107 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   }
 
-  // On static hosting (Vercel), verify Firebase Admin identity first before asking for passcode
-  if (apiAvailable === false && !isFirebaseAdminEmail) {
+  if (!isFirebaseAdminEmail && needsAdminVerification) {
+    const handleVerifyWithGoogle = async () => {
+      setVerificationNotice('');
+      setVerifyingActionBusy(true);
+      try {
+        await signInWithPopup(auth, googleProvider);
+        await verifyAdminAccess();
+      } catch (err) {
+        setVerificationNotice(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تعذر تأكيد الدخول عبر جوجل. تأكد من السماح بالنوافذ المنبثقة أو فعّل بريدك الإلكتروني.'
+          )
+        );
+      } finally {
+        setVerifyingActionBusy(false);
+      }
+    };
+
+    const handleSendVerificationLink = async () => {
+      setVerificationNotice('');
+      setVerifyingActionBusy(true);
+      try {
+        await sendEmailVerification(firebaseUser);
+        setVerificationNotice(
+          `تم إرسال رابط التفعيل إلى بريدك (${firebaseUser.email}). افتح الرسالة في بريدك ثم اضغط "تم التفعيل، تحديث الآن".`
+        );
+      } catch (err) {
+        setVerificationNotice(
+          getFriendlyFirestoreErrorMessage(err, 'تعذر إرسال رابط التفعيل حالياً. جرب تسجيل الدخول بجوجل.')
+        );
+      } finally {
+        setVerifyingActionBusy(false);
+      }
+    };
+
+    const handleReloadVerification = async () => {
+      setVerificationNotice('');
+      setVerifyingActionBusy(true);
+      try {
+        await firebaseUser.reload();
+        await verifyAdminAccess();
+        if (!auth.currentUser?.emailVerified) {
+          setVerificationNotice('لم يتم تفعيل البريد بعد. اضغط على رابط التفعيل في بريدك أو سجل بجوجل.');
+        }
+      } catch {
+        setVerificationNotice('تعذر تحديث حالة التحقق، حاول مرة أخرى.');
+      } finally {
+        setVerifyingActionBusy(false);
+      }
+    };
+
+    return (
+      <div className="mx-auto max-w-lg py-10">
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm space-y-4">
+          <ShieldAlert className="mx-auto h-11 w-11 text-amber-600" />
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+            حسابك مضاف كأدمن — يلزم تأكيد ملكية البريد
+          </h2>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            تم العثور على بريدك ({firebaseUser.email}) ضمن قائمة المشرفين، ولكنك مسجل دخولاً بالبريد وكلمة المرور بدون تفعيل. لتأمين لوحة الإدارة، أكّد هويتك عبر جوجل أو فعّل البريد الإلكتروني:
+          </p>
+
+          {verificationNotice && (
+            <p className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 px-4 py-3 text-xs font-medium text-blue-900 dark:text-blue-200">
+              {verificationNotice}
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={verifyingActionBusy}
+              onClick={() => void handleVerifyWithGoogle()}
+              className="w-full rounded-xl bg-[#0F2A5F] py-3 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-60"
+            >
+              تأكيد الدخول الفوري بحساب جوجل (Google)
+            </button>
+            <button
+              type="button"
+              disabled={verifyingActionBusy}
+              onClick={() => void handleSendVerificationLink()}
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
+            >
+              إرسال رابط تفعيل إلى {firebaseUser.email}
+            </button>
+            <button
+              type="button"
+              disabled={verifyingActionBusy}
+              onClick={() => void handleReloadVerification()}
+              className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              تم التفعيل، تحديث الدخول الآن
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isFirebaseAdminEmail) {
     return (
       <div className="mx-auto max-w-lg py-10">
         <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm">
@@ -1207,153 +1594,105 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             صفحة الإدارة خاصة بالمشرفين فقط
           </h2>
           <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            حسابك المسجل حالياً ({firebaseUser.email || firebaseUser.uid}) هو حساب طالب. لفتح لوحة الإدارة، يجب تسجيل الدخول بحساب المطور ({ADMIN_BOOTSTRAP_EMAIL}) أو بأحد الحسابات التي تمت ترقيتها كأدمن.
+            حسابك المسجل حالياً ({firebaseUser.email || firebaseUser.uid}) هو حساب طالب غير مصرح له بالدخول. الدخول متاح فقط للمطور الأساسي والمشرفين المعينين.
           </p>
         </div>
       </div>
     );
   }
 
-  // Locked Gate Screen
-  if (!adminToken) {
+  if (!adminUnlocked) {
+    if (loadingPasscodeConfig) {
+      return (
+        <div className="mx-auto max-w-lg py-12 text-center">
+          <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+            جاري تجهيز بوابة حماية لوحة الإدارة...
+          </p>
+        </div>
+      );
+    }
+
+    const isInitialSetup = sharedPasscodeRecord === null;
+
     return (
       <div className="mx-auto max-w-md py-10">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-sm">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0F2A5F] text-white">
-            {serverConfigured === false ? (
-              <KeyRound className="h-7 w-7 text-amber-300" />
-            ) : (
-              <Lock className="h-7 w-7 text-amber-300" />
-            )}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-sm space-y-5">
+          <div className="text-center space-y-2">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0F2A5F]/10 dark:bg-blue-950/60 text-[#0F2A5F] dark:text-blue-400">
+              {isInitialSetup ? (
+                <KeyRound className="h-7 w-7" />
+              ) : (
+                <Lock className="h-7 w-7" />
+              )}
+            </div>
+            <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+              حساب مشرف مصرح له: {firebaseUser.email || firebaseUser.uid}
+            </p>
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
+              {isInitialSetup ? 'إعداد كلمة سر لوحة الإدارة' : 'بوابة لوحة الإدارة'}
+            </h2>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              {isInitialSetup
+                ? 'عيّن كلمة سر موحدة للوحة الإدارة. سيُطلب إدخال هذه الكلمة من المطور الأساسي ومن كل مشرف تم تعيينه قبل الدخول.'
+                : 'أدخل كلمة سر لوحة الإدارة الموحدة لفتح صلاحيات التحكم بالمنصة.'}
+            </p>
           </div>
 
-          <h1 className="text-center text-xl font-extrabold text-slate-900 dark:text-white">
-            {serverConfigured === false
-              ? 'إعداد كلمة سر لوحة الإدارة'
-              : 'بوابة الإدارة الخاصة بالمطور إسلام'}
-          </h1>
-          <p className="mt-1.5 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {serverConfigured === false
-              ? apiAvailable === false
-                ? 'تم التحقق من حساب المطور عبر Firebase. قم بتعيين كلمة سر قفل سريعة لهذا المتصفح.'
-                : 'هذه أول مرة تُفتح فيها الإدارة. قم بتعيين كلمة السر السرية الخاصة بك لحماية بيانات الطلاب والدرجات.'
-              : 'أدخل كلمة سر الإدارة للوصول إلى سجل الطلاب والدرجات وإضافة فيديوهات الشرح.'}
-          </p>
-
-          {apiAvailable === null ? (
-            <p className="mt-6 text-center text-xs font-semibold text-slate-500">
-              جاري التحقق من بيئة الإدارة...
-            </p>
-          ) : serverConfigured === false ? (
-            <form onSubmit={handleSetupPasscode} className="mt-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  كلمة السر الجديدة
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passcodeInput}
-                  onChange={(e) => setPasscodeInput(e.target.value)}
-                  placeholder="أدخل كلمة سر الإدارة"
-                  dir="ltr"
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-right text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  تأكيد كلمة السر
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={confirmPasscodeInput}
-                  onChange={(e) => setConfirmPasscodeInput(e.target.value)}
-                  placeholder="أعد كتابة كلمة السر"
-                  dir="ltr"
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-right text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
-                />
-              </div>
-
-              {gateError && (
-                <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                  {gateError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={gateBusy}
-                className="w-full rounded-xl bg-[#0F2A5F] py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
-              >
-                {gateBusy ? 'جاري التفعيل...' : 'حفظ وتفعيل لوحة الإدارة'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyPasscode} className="mt-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  كلمة سر الإدارة
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={passcodeInput}
-                  onChange={(e) => setPasscodeInput(e.target.value)}
-                  placeholder="••••••••••••"
-                  dir="ltr"
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-right text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
-                />
-              </div>
-
-              {gateError && (
-                <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                  {gateError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={gateBusy}
-                className="w-full rounded-xl bg-[#0F2A5F] py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
-              >
-                {gateBusy ? 'جاري التحقق...' : 'فتح لوحة الإدارة'}
-              </button>
-
-              {apiAvailable === false && isFirebaseAdminEmail && (
-                <button
-                  type="button"
-                  onClick={handleResetLocalPasscode}
-                  className="w-full text-center text-xs font-semibold text-slate-500 hover:text-[#0F2A5F] dark:text-slate-400"
-                >
-                  إعادة تعيين كلمة سر هذا المتصفح
-                </button>
-              )}
-            </form>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Verified Admin Email check for Firestore access
-  if (!isFirebaseAdminEmail) {
-    return (
-      <div className="mx-auto max-w-lg py-10">
-        <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm">
-          <ShieldAlert className="mx-auto h-11 w-11 text-amber-600" />
-          <h2 className="mt-3 text-lg font-extrabold text-slate-900 dark:text-white">
-            مطلوب تسجيل الدخول بحساب مشرف معتمد
-          </h2>
-          <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            تم التحقق من كلمة سر الإدارة بنجاح، ولكن الحساب المسجل حالياً ({firebaseUser.email || firebaseUser.uid}) هو حساب طالب غير مضاف ضمن قائمة المشرفين.
-          </p>
-          <button
-            onClick={() => setAdminToken(null)}
-            className="mt-5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white"
+          <form
+            onSubmit={isInitialSetup ? handleSetupSharedPasscode : handleUnlockSharedPasscode}
+            className="space-y-4"
           >
-            قفل لوحة الإدارة
-          </button>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                {isInitialSetup ? 'كلمة سر لوحة الإدارة الجديدة (6 أحرف على الأقل)' : 'كلمة سر لوحة الإدارة'}
+              </label>
+              <input
+                type="password"
+                required
+                autoFocus
+                value={sharedPasscodeInput}
+                onChange={(e) => setSharedPasscodeInput(e.target.value)}
+                placeholder="••••••••"
+                dir="ltr"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-right text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
+              />
+            </div>
+
+            {isInitialSetup && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  تأكيد كلمة سر لوحة الإدارة
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={confirmSharedPasscodeInput}
+                  onChange={(e) => setConfirmSharedPasscodeInput(e.target.value)}
+                  placeholder="••••••••"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-sm text-right text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
+                />
+              </div>
+            )}
+
+            {sharedGateError && (
+              <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+                {sharedGateError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={sharedGateBusy}
+              className="w-full rounded-xl bg-[#0F2A5F] py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+            >
+              {sharedGateBusy
+                ? 'جاري التحقق...'
+                : isInitialSetup
+                ? 'حفظ كلمة السر وفتح لوحة الإدارة'
+                : 'فتح لوحة الإدارة'}
+            </button>
+          </form>
         </div>
       </div>
     );
@@ -1443,10 +1782,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             تحديث البيانات
           </button>
           <button
-            onClick={() => setAdminToken(null)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+            type="button"
+            onClick={handleLockAdminPanel}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 px-3.5 py-2.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap"
           >
-            <LogOut className="h-3.5 w-3.5" />
+            <LogOut className="h-4 w-4" />
             قفل الإدارة
           </button>
         </div>
@@ -1609,6 +1949,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
+          {adminAddError && (
+            <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
+              {adminAddError}
+            </p>
+          )}
+          {adminAddSuccess && (
+            <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+              {adminAddSuccess}
+            </p>
+          )}
+
           {loadingData ? (
             <p className="py-8 text-center text-sm text-slate-500">جاري تحميل بيانات الطلاب...</p>
           ) : filteredStudents.length === 0 ? (
@@ -1640,6 +1991,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     const waLink = cleanPhone.startsWith('0')
                       ? `https://wa.me/2${cleanPhone}`
                       : `https://wa.me/${cleanPhone}`;
+                    const stEmailLower = (st.email || '').trim().toLowerCase();
+                    const isPrimaryDeveloper = stEmailLower === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
+                    const matchedAdminRecord = adminsList.find(
+                      (a) =>
+                        (a.uid && a.uid === st.uid) ||
+                        (stEmailLower && a.email.toLowerCase() === stEmailLower)
+                    );
+                    const isSelfStudentRow =
+                      st.uid === firebaseUser.uid ||
+                      (Boolean(stEmailLower) &&
+                        stEmailLower === (firebaseUser.email || '').trim().toLowerCase());
+                    const rowRemovingKey =
+                      matchedAdminRecord?.uid || matchedAdminRecord?.email || st.uid;
 
                     return (
                       <tr key={st.uid} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -1680,16 +2044,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           >
                             عرض درجاته
                           </button>
-                          {adminsList.some(
-                            (a) =>
-                              (a.uid && a.uid === st.uid) ||
-                              (st.email && a.email.toLowerCase() === st.email.toLowerCase())
-                          ) || (st.email || '').toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() ? (
-                            <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                              أدمن
+                          {isPrimaryDeveloper ? (
+                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded whitespace-nowrap">
+                              المطور الأساسي
                             </span>
+                          ) : matchedAdminRecord ? (
+                            <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                              <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
+                                أدمن
+                              </span>
+                              {!isSelfStudentRow && (
+                                <button
+                                  type="button"
+                                  disabled={removingAdminKey === rowRemovingKey}
+                                  onClick={() => void handleRemoveAdmin(matchedAdminRecord)}
+                                  className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
+                                >
+                                  {removingAdminKey === rowRemovingKey ? 'جاري الإزالة...' : 'إزالة الأدمن'}
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => void handleMakeStudentAdmin(st)}
                               className="text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline whitespace-nowrap"
                             >
@@ -1890,47 +2267,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {apiAvailable !== false && publishMode === 'upload' && (
                 <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 text-center space-y-2.5">
-                  <Upload className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">
-                      ارفع فيديو MP4 أو WebM مباشرة من هاتفك أو جهازك
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      الحد الأقصى 200 ميجابايت · يعمل داخل مشغل المنصة مباشرة
-                    </p>
-                  </div>
-
-                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors">
-                    <Upload className="h-4 w-4" />
-                    <span>{uploadingVideo ? `جاري الرفع ${uploadProgress}%...` : 'اختيار ملف الفيديو'}</span>
-                    <input
-                      type="file"
-                      accept="video/mp4,video/webm,.mp4,.webm"
-                      disabled={uploadingVideo}
-                      onChange={handleVideoFileUpload}
-                      className="sr-only"
-                    />
-                  </label>
-
-                  {uploadingVideo && (
-                    <div className="space-y-1">
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                        <div
-                          className="h-full bg-[#0F2A5F] dark:bg-blue-500 transition-all duration-150"
-                          style={{ width: `${uploadProgress}%` }}
-                        />
+                  {!adminToken ? (
+                    <div className="space-y-3 text-right">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        {serverConfigured === false ? (
+                          <KeyRound className="h-4 w-4 text-amber-600 shrink-0" />
+                        ) : (
+                          <Lock className="h-4 w-4 text-[#0F2A5F] dark:text-blue-400 shrink-0" />
+                        )}
+                        <span>
+                          {serverConfigured === false
+                            ? 'تعيين كلمة سر السيرفر لتفعيل الرفع المباشر'
+                            : 'أدخل كلمة سر السيرفر لرفع الفيديو من جهازك'}
+                        </span>
                       </div>
-                      <p className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300">
-                        {uploadedFileName} ({uploadProgress}%)
-                      </p>
+                      <input
+                        type="password"
+                        value={passcodeInput}
+                        onChange={(e) => setPasscodeInput(e.target.value)}
+                        placeholder="كلمة سر السيرفر"
+                        dir="ltr"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-right text-slate-900 dark:text-white"
+                      />
+                      {serverConfigured === false && (
+                        <input
+                          type="password"
+                          value={confirmPasscodeInput}
+                          onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                          placeholder="تأكيد كلمة السر"
+                          dir="ltr"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-right text-slate-900 dark:text-white"
+                        />
+                      )}
+                      {gateError && <p className="text-xs text-red-600">{gateError}</p>}
+                      <button
+                        type="button"
+                        disabled={gateBusy}
+                        onClick={(e) =>
+                          void (serverConfigured === false
+                            ? handleSetupPasscode(e)
+                            : handleVerifyPasscode(e))
+                        }
+                        className="w-full rounded-xl bg-[#0F2A5F] py-2 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-60"
+                      >
+                        {gateBusy ? 'جاري التحقق...' : 'تفعيل الرفع المباشر'}
+                      </button>
                     </div>
-                  )}
+                  ) : (
+                    <>
+                      <Upload className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          ارفع فيديو MP4 أو WebM مباشرة من هاتفك أو جهازك
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          الحد الأقصى 200 ميجابايت · يعمل داخل مشغل المنصة مباشرة
+                        </p>
+                      </div>
 
-                  {!uploadingVideo && uploadedFileName && uploadProgress === 100 && (
-                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="h-4 w-4" />
-                      تم رفع: {uploadedFileName}
-                    </p>
+                      <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors">
+                        <Upload className="h-4 w-4" />
+                        <span>{uploadingVideo ? `جاري الرفع ${uploadProgress}%...` : 'اختيار ملف الفيديو'}</span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,.mp4,.webm"
+                          disabled={uploadingVideo}
+                          onChange={handleVideoFileUpload}
+                          className="sr-only"
+                        />
+                      </label>
+
+                      {uploadingVideo && (
+                        <div className="space-y-1">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                            <div
+                              className="h-full bg-[#0F2A5F] dark:bg-blue-500 transition-all duration-150"
+                              style={{ width: `${uploadProgress}%` }}
+                            />
+                          </div>
+                          <p className="text-[11px] font-mono-num text-slate-600 dark:text-slate-300">
+                            {uploadedFileName} ({uploadProgress}%)
+                          </p>
+                        </div>
+                      )}
+
+                      {!uploadingVideo && uploadedFileName && uploadProgress === 100 && (
+                        <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="h-4 w-4" />
+                          تم رفع: {uploadedFileName}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -2282,33 +2709,83 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               {apiAvailable !== false && matPublishMode === 'upload' && (
                 <div className="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 text-center space-y-2.5">
-                  <ImageIcon className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">
-                      اختر صور ملخصات (JPG / PNG) أو ملف PDF
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      يمكنك تحديد أكثر من صورة دفعة واحدة لنشرها تلقائياً في المادة المختارة
-                    </p>
-                  </div>
+                  {!adminToken ? (
+                    <div className="space-y-3 text-right">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        {serverConfigured === false ? (
+                          <KeyRound className="h-4 w-4 text-amber-600 shrink-0" />
+                        ) : (
+                          <Lock className="h-4 w-4 text-[#0F2A5F] dark:text-blue-400 shrink-0" />
+                        )}
+                        <span>
+                          {serverConfigured === false
+                            ? 'تعيين كلمة سر السيرفر لتفعيل رفع الصور والـ PDF'
+                            : 'أدخل كلمة سر السيرفر لرفع الملفات من جهازك'}
+                        </span>
+                      </div>
+                      <input
+                        type="password"
+                        value={passcodeInput}
+                        onChange={(e) => setPasscodeInput(e.target.value)}
+                        placeholder="كلمة سر السيرفر"
+                        dir="ltr"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-right text-slate-900 dark:text-white"
+                      />
+                      {serverConfigured === false && (
+                        <input
+                          type="password"
+                          value={confirmPasscodeInput}
+                          onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                          placeholder="تأكيد كلمة السر"
+                          dir="ltr"
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-right text-slate-900 dark:text-white"
+                        />
+                      )}
+                      {gateError && <p className="text-xs text-red-600">{gateError}</p>}
+                      <button
+                        type="button"
+                        disabled={gateBusy}
+                        onClick={(e) =>
+                          void (serverConfigured === false
+                            ? handleSetupPasscode(e)
+                            : handleVerifyPasscode(e))
+                        }
+                        className="w-full rounded-xl bg-[#0F2A5F] py-2 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-60"
+                      >
+                        {gateBusy ? 'جاري التحقق...' : 'تفعيل الرفع المباشر'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <ImageIcon className="mx-auto h-7 w-7 text-[#0F2A5F] dark:text-blue-400" />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          اختر صور ملخصات (JPG / PNG) أو ملف PDF
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          يمكنك تحديد أكثر من صورة دفعة واحدة لنشرها تلقائياً في المادة المختارة
+                        </p>
+                      </div>
 
-                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors">
-                    <Upload className="h-4 w-4" />
-                    <span>{uploadingMat ? 'جاري الرفع...' : 'اختيار صور أو ملف PDF'}</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
-                      disabled={uploadingMat}
-                      onChange={(e) => void handleMaterialFilesSelected(e)}
-                      className="sr-only"
-                    />
-                  </label>
+                      <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors">
+                        <Upload className="h-4 w-4" />
+                        <span>{uploadingMat ? 'جاري الرفع...' : 'اختيار صور أو ملف PDF'}</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
+                          disabled={uploadingMat}
+                          onChange={(e) => void handleMaterialFilesSelected(e)}
+                          className="sr-only"
+                        />
+                      </label>
 
-                  {matUploadStatus && (
-                    <p className="text-xs font-semibold text-[#0F2A5F] dark:text-blue-300">
-                      {matUploadStatus}
-                    </p>
+                      {matUploadStatus && (
+                        <p className="text-xs font-semibold text-[#0F2A5F] dark:text-blue-300">
+                          {matUploadStatus}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -2577,27 +3054,115 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {adminsList.map((adm) => (
-                <div key={adm.uid || adm.email} className="flex items-center justify-between p-4">
-                  <div>
-                    <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      {adm.email}
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {adm.fullName} · أضيف بواسطة: {adm.addedBy}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleRemoveAdmin(adm)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    إزالة الصلاحية
-                  </button>
+              {adminsList.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                  لا يوجد مشرفون مساعدون مضافون حالياً — يمكنك إضافة مشرف من النموذج أعلاه أو من تبويب «الطلاب المسجلين».
                 </div>
-              ))}
+              ) : (
+                adminsList.map((adm) => {
+                  const rowKey = adm.uid || adm.email || adm.adminDocIds[0] || adm.emailDocIds[0];
+                  const isSelfAdmin =
+                    (Boolean(adm.uid) && adm.uid === firebaseUser.uid) ||
+                    (Boolean(adm.email) &&
+                      adm.email.toLowerCase() === (firebaseUser.email || '').trim().toLowerCase());
+                  return (
+                    <div key={rowKey} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white">
+                          {adm.email || adm.fullName}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {adm.fullName} · أضيف بواسطة: {adm.addedBy}
+                        </p>
+                      </div>
+                      {isSelfAdmin ? (
+                        <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          حسابك الحالي
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={removingAdminKey === rowKey}
+                          onClick={() => void handleRemoveAdmin(adm)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {removingAdminKey === rowKey ? 'جاري الإزالة...' : 'إزالة الصلاحية'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
+          </div>
+
+          {/* Shared Admin Passcode Settings */}
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-6 space-y-4">
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#0F2A5F] dark:text-blue-400" />
+                كلمة سر الدخول لصفحة الإدارة (للجميع)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                تُطلب كلمة السر هذه منك ومن أي مشرف قمت بتعيينه قبل فتح لوحة الإدارة. يمكنك تغييرها هنا في أي وقت.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleUpdateSharedPasscode}
+              className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end bg-slate-50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-200 dark:border-slate-700"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  كلمة السر الجديدة (6 أحرف على الأقل)
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={newSharedPasscode}
+                  onChange={(e) => setNewSharedPasscode(e.target.value)}
+                  placeholder="••••••••"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm text-right text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  تأكيد كلمة السر الجديدة
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={confirmNewSharedPasscode}
+                  onChange={(e) => setConfirmNewSharedPasscode(e.target.value)}
+                  placeholder="••••••••"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-sm text-right text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <button
+                  type="submit"
+                  disabled={updatingSharedPasscode}
+                  className="w-full rounded-xl bg-[#0F2A5F] py-2.5 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+                >
+                  {updatingSharedPasscode ? 'جاري التحديث...' : 'تغيير كلمة سر الإدارة'}
+                </button>
+              </div>
+            </form>
+
+            {passcodeUpdateErr && (
+              <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
+                {passcodeUpdateErr}
+              </p>
+            )}
+
+            {passcodeUpdateMsg && (
+              <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {passcodeUpdateMsg}
+              </p>
+            )}
           </div>
         </div>
       )}

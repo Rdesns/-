@@ -373,6 +373,33 @@
         }
       },
       "required": ["message", "active", "updatedAt"]
+    },
+    "AdminPasscodeSetting": {
+      "title": "AdminPasscodeSetting",
+      "description": "Salted SHA-256 hash of the shared admin panel passcode.",
+      "type": "object",
+      "properties": {
+        "salt": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["salt", "hash", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -403,6 +430,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AnnouncementSetting" },
       "description": "Global platform announcement settings."
+    },
+    "/adminSecurity/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminPasscodeSetting" },
+      "description": "Admin-only security settings including shared admin panel passcode hash."
     }
   }
 }
