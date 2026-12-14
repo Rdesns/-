@@ -292,6 +292,87 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized co-admin account keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "fullName", "addedBy", "createdAt"]
+    },
+    "AdminEmailInvite": {
+      "title": "AdminEmailInvite",
+      "description": "Authorized co-admin email keyed by lowercase email address.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "fullName", "addedBy", "createdAt"]
+    },
+    "AnnouncementSetting": {
+      "title": "AnnouncementSetting",
+      "description": "Platform-wide announcement banner configuration.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["message", "active", "updatedAt"]
     }
   },
   "firestore": {
@@ -310,6 +391,18 @@
     "/studyMaterials/{materialId}": {
       "schema": { "$ref": "#/entities/StudyMaterial" },
       "description": "Admin-managed subject summary images and PDF documents."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Co-admin records keyed by Firebase Auth UID."
+    },
+    "/adminEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmailInvite" },
+      "description": "Co-admin records keyed by lowercase email address."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AnnouncementSetting" },
+      "description": "Global platform announcement settings."
     }
   }
 }

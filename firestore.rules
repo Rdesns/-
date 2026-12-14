@@ -32,10 +32,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 150 && !id.matches('.*[/].*');
+    }
+
     function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'eslam0155120@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isSignedIn() && (
+        (isVerifiedUser() && request.auth.token.email != null && request.auth.token.email.lower() == 'eslam0155120@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (isVerifiedUser() && request.auth.token.email != null && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())))
       );
     }
 
@@ -139,6 +144,36 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: AdminUser
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'addedBy', 'createdAt'])
+      && data.keys().hasOnly(['uid', 'email', 'fullName', 'addedBy', 'createdAt'])
+      && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+      && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+      && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 150
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminEmailInvite
+    function isValidAdminEmail(data) {
+      return data.keys().hasAll(['email', 'fullName', 'addedBy', 'createdAt'])
+      && data.keys().hasOnly(['email', 'fullName', 'addedBy', 'createdAt'])
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+      && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+      && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 150
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: AnnouncementSetting
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['message', 'active', 'updatedAt'])
+      && data.keys().hasOnly(['message', 'active', 'updatedAt'])
+      && data.message is string && data.message.size() <= 500
+      && data.active is bool
+      && data.updatedAt is timestamp;
+    }
+
     match /students/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin() && resource.data.academicYear == 'first';
@@ -235,8 +270,53 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get, list: if isSignedIn() && (isOwner(uid) || isAdmin());
-      allow create, update, delete: if isAdmin() && isValidId(uid);
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /adminEmails/{emailId} {
+      allow get: if isSignedIn() && isValidEmailId(emailId) && (
+        (request.auth.token.email != null && request.auth.token.email.lower() == emailId) ||
+        isAdmin()
+      );
+      allow list: if isAdmin() && resource.data.email is string;
+      allow create: if isAdmin()
+        && isValidEmailId(emailId)
+        && isValidAdminEmail(incoming())
+        && incoming().email == emailId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmailId(emailId)
+        && isValidAdminEmail(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidEmailId(emailId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && isValidAnnouncement(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && isValidAnnouncement(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(settingId);
     }
   }
 }

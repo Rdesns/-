@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -29,6 +30,7 @@ import {
   Search,
   Share2,
   ShieldAlert,
+  Megaphone,
   Trash2,
   Upload,
   Users,
@@ -118,7 +120,7 @@ interface AdminDashboardProps {
   firebaseUser: User;
   videos: VideoLecture[];
   materials: StudyMaterial[];
-  initialTab?: 'students' | 'grades' | 'videos' | 'materials';
+  initialTab?: 'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement';
   initialMaterialSubject?: SubjectId;
   onVideosChanged: () => void;
   onMaterialsChanged: () => void;
@@ -147,17 +149,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [gateBusy, setGateBusy] = useState(false);
 
   // Admin panel state
-  const [activeTab, setActiveTab] = useState<'students' | 'grades' | 'videos' | 'materials' | 'admins'>(
-    initialTab
-  );
+  const [activeTab, setActiveTab] = useState<
+    'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement'
+  >(initialTab);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
   const [adminsList, setAdminsList] = useState<AdminUserRecord[]>([]);
+  const [checkingAdmin, setCheckingAdmin] = useState<boolean>(true);
+  const [isFirebaseAdminEmail, setIsFirebaseAdminEmail] = useState<boolean>(false);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminName, setNewAdminName] = useState('');
   const [adminAddError, setAdminAddError] = useState('');
   const [adminAddSuccess, setAdminAddSuccess] = useState('');
   const [addingAdmin, setAddingAdmin] = useState(false);
+
+  // Announcement settings state
+  const [announcementMsg, setAnnouncementMsg] = useState('');
+  const [announcementActive, setAnnouncementActive] = useState(true);
+  const [savingAnnouncement, setSavingAnnouncement] = useState(false);
+  const [announcementSuccess, setAnnouncementSuccess] = useState('');
+  const [announcementError, setAnnouncementError] = useState('');
 
   const [loadingData, setLoadingData] = useState(false);
   const [adminDataError, setAdminDataError] = useState('');
@@ -215,21 +226,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [initialMaterialSubject]);
 
   useEffect(() => {
-    const fetchAdmins = async () => {
+    let cancelled = false;
+    const verifyAdminAccess = async () => {
+      setCheckingAdmin(true);
+      const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
+      if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+        if (!cancelled) {
+          setIsFirebaseAdminEmail(true);
+          setCheckingAdmin(false);
+        }
+        return;
+      }
       try {
-        const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
-        setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
+        const uidSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+        if (uidSnap.exists()) {
+          if (!cancelled) {
+            setIsFirebaseAdminEmail(true);
+            setCheckingAdmin(false);
+          }
+          return;
+        }
+      } catch {
+        // ignore single-doc lookup error
+      }
+      if (firebaseUser.emailVerified && lowerEmail) {
+        try {
+          const emailSnap = await getDoc(doc(db, 'adminEmails', lowerEmail));
+          if (emailSnap.exists()) {
+            if (!cancelled) {
+              setIsFirebaseAdminEmail(true);
+              setCheckingAdmin(false);
+            }
+            return;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!cancelled) {
+        setIsFirebaseAdminEmail(false);
+        setCheckingAdmin(false);
+      }
+    };
+    void verifyAdminAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified]);
+
+  useEffect(() => {
+    const fetchAnnouncementSettings = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'settings', 'announcement'));
+        if (snap.exists()) {
+          const data = snap.data() as { message?: string; active?: boolean };
+          setAnnouncementMsg(data.message || '');
+          setAnnouncementActive(Boolean(data.active));
+        } else {
+          setAnnouncementActive(true);
+        }
       } catch {
         // ignore
       }
     };
-    void fetchAdmins();
+    void fetchAnnouncementSettings();
   }, []);
 
-  const isFirebaseAdminEmail =
-    firebaseUser.emailVerified &&
-    (firebaseUser.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() ||
-     adminsList.some((a) => a.email.toLowerCase() === firebaseUser.email?.toLowerCase()));
+  const handleSaveAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAnnouncementError('');
+    setAnnouncementSuccess('');
+    setSavingAnnouncement(true);
+    try {
+      const cleanMsg = announcementMsg.trim().slice(0, 500);
+      await setDoc(doc(db, 'settings', 'announcement'), {
+        message: cleanMsg,
+        active: announcementActive,
+        updatedAt: serverTimestamp(),
+      });
+      setAnnouncementSuccess(
+        announcementActive && cleanMsg
+          ? 'تم حفظ وتفعيل شريط الإشعارات في المنصة بنجاح!'
+          : 'تم حفظ إعدادات شريط الإشعارات بنجاح.'
+      );
+    } catch (err) {
+      logFirestoreError(err, OperationType.WRITE, 'settings/announcement');
+      setAnnouncementError(getFriendlyFirestoreErrorMessage(err, 'تعذر حفظ شريط الإشعارات.'));
+    } finally {
+      setSavingAnnouncement(false);
+    }
+  };
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -273,6 +359,89 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setMatPublishMode('link');
     }
   }, [apiAvailable]);
+
+  const fetchMergedAdmins = async (knownStudents: StudentProfile[] = students) => {
+    const byEmail = new Map<string, AdminUserRecord>();
+    try {
+      const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
+      for (const docSnap of aSnap.docs) {
+        const adm = docSnap.data() as AdminUserRecord;
+        const emailLower = (adm.email || '').trim().toLowerCase();
+        // Auto-migrate any legacy adm_... record to exact UID + adminEmails
+        if (adm.uid && adm.uid.startsWith('adm_') && emailLower) {
+          try {
+            const emailDocRef = doc(db, 'adminEmails', emailLower);
+            const emailExisting = await getDoc(emailDocRef);
+            if (!emailExisting.exists()) {
+              await setDoc(emailDocRef, {
+                email: emailLower,
+                fullName: adm.fullName || 'مشرف مساعد',
+                addedBy: adm.addedBy || firebaseUser.email || 'developer',
+                createdAt: serverTimestamp(),
+              });
+            }
+            const matchedStudent = knownStudents.find(
+              (s) => (s.email || '').trim().toLowerCase() === emailLower
+            );
+            if (matchedStudent && matchedStudent.uid) {
+              const uidDocRef = doc(db, 'admins', matchedStudent.uid);
+              const uidExisting = await getDoc(uidDocRef);
+              if (!uidExisting.exists()) {
+                await setDoc(uidDocRef, {
+                  uid: matchedStudent.uid,
+                  email: emailLower,
+                  fullName: adm.fullName || matchedStudent.fullName,
+                  addedBy: adm.addedBy || firebaseUser.email || 'developer',
+                  createdAt: serverTimestamp(),
+                });
+              }
+              byEmail.set(emailLower, {
+                uid: matchedStudent.uid,
+                email: emailLower,
+                fullName: adm.fullName || matchedStudent.fullName,
+                addedBy: adm.addedBy || firebaseUser.email || 'developer',
+              });
+            }
+            await deleteDoc(doc(db, 'admins', docSnap.id));
+            continue;
+          } catch {
+            // keep legacy entry in memory if migration fails
+          }
+        }
+        if (emailLower) {
+          byEmail.set(emailLower, adm);
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const eSnap = await getDocs(query(collection(db, 'adminEmails'), limit(50)));
+      for (const docSnap of eSnap.docs) {
+        const inv = docSnap.data() as {
+          email: string;
+          fullName: string;
+          addedBy: string;
+          createdAt?: unknown;
+        };
+        const emailLower = (inv.email || docSnap.id).trim().toLowerCase();
+        if (!byEmail.has(emailLower)) {
+          byEmail.set(emailLower, {
+            uid: '',
+            email: emailLower,
+            fullName: inv.fullName || 'مشرف مساعد',
+            addedBy: inv.addedBy || 'developer',
+            createdAt: inv.createdAt,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    setAdminsList(Array.from(byEmail.values()));
+  };
 
   const loadAdminRecords = async () => {
     if (!isFirebaseAdminEmail) return;
@@ -322,12 +491,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       setStudents(loadedStudents);
       setAllResults(loadedResults);
-      try {
-        const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
-        setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
-      } catch {
-        // ignore
-      }
+      await fetchMergedAdmins(loadedStudents);
       if (firstError) {
         setAdminDataError(
           getFriendlyFirestoreErrorMessage(
@@ -347,44 +511,134 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAdminAddSuccess('');
 
     const emailClean = newAdminEmail.trim().toLowerCase();
-    const nameClean = newAdminName.trim() || 'مشرف مساعد';
-    if (!emailClean || !emailClean.includes('@')) {
+    const nameClean = (newAdminName.trim() || 'مشرف مساعد').slice(0, 100);
+    if (!emailClean || !emailClean.includes('@') || emailClean.includes('/')) {
       setAdminAddError('يرجى إدخال بريد إلكتروني صحيح للأدمن الجديد.');
       return;
     }
 
     setAddingAdmin(true);
-    const adminUid = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     try {
-      await setDoc(doc(db, 'admins', adminUid), {
-        uid: adminUid,
-        email: emailClean,
-        fullName: nameClean,
-        addedBy: firebaseUser.email || 'developer',
-        createdAt: serverTimestamp(),
-      });
+      const matchedStudent = students.find(
+        (s) => (s.email || '').trim().toLowerCase() === emailClean
+      );
+
+      const emailDocRef = doc(db, 'adminEmails', emailClean);
+      const emailSnap = await getDoc(emailDocRef);
+      if (emailSnap.exists()) {
+        await setDoc(emailDocRef, {
+          email: emailClean,
+          fullName: matchedStudent ? matchedStudent.fullName : nameClean,
+          addedBy: firebaseUser.email || 'developer',
+          createdAt: emailSnap.data().createdAt ?? serverTimestamp(),
+        });
+      } else {
+        await setDoc(emailDocRef, {
+          email: emailClean,
+          fullName: matchedStudent ? matchedStudent.fullName : nameClean,
+          addedBy: firebaseUser.email || 'developer',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (matchedStudent && matchedStudent.uid) {
+        const uidDocRef = doc(db, 'admins', matchedStudent.uid);
+        const uidSnap = await getDoc(uidDocRef);
+        await setDoc(uidDocRef, {
+          uid: matchedStudent.uid,
+          email: emailClean,
+          fullName: matchedStudent.fullName || nameClean,
+          addedBy: firebaseUser.email || 'developer',
+          createdAt: uidSnap.exists()
+            ? uidSnap.data().createdAt ?? serverTimestamp()
+            : serverTimestamp(),
+        });
+      }
+
       setNewAdminEmail('');
       setNewAdminName('');
-      setAdminAddSuccess('تمت إضافة الأدمن الجديد بنجاح!');
-      const aSnap = await getDocs(query(collection(db, 'admins'), limit(50)));
-      setAdminsList(aSnap.docs.map((d) => d.data() as AdminUserRecord));
+      setAdminAddSuccess('تمت إضافة الأدمن الجديد بنجاح! يمكنه الآن فتح لوحة الإدارة فوراً.');
+      await fetchMergedAdmins(students);
     } catch (err) {
-      logFirestoreError(err, OperationType.CREATE, `admins/${adminUid}`);
+      logFirestoreError(err, OperationType.CREATE, `adminEmails/${emailClean}`);
       setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر إضافة الأدمن الجديد. تأكد من الصلاحيات.'));
     } finally {
       setAddingAdmin(false);
     }
   };
 
-  const handleRemoveAdmin = async (uid: string) => {
+  const handleRemoveAdmin = async (adm: AdminUserRecord) => {
     setAdminAddError('');
+    setAdminAddSuccess('');
     try {
-      await deleteDoc(doc(db, 'admins', uid));
-      setAdminsList((prev) => prev.filter((a) => a.uid !== uid));
-      setAdminAddSuccess('تم حذف المشرف بنجاح.');
+      if (adm.uid) {
+        await deleteDoc(doc(db, 'admins', adm.uid));
+      }
+      if (adm.email) {
+        await deleteDoc(doc(db, 'adminEmails', adm.email.trim().toLowerCase()));
+      }
+      setAdminsList((prev) =>
+        prev.filter((a) => a.email.toLowerCase() !== adm.email.toLowerCase())
+      );
+      setAdminAddSuccess('تمت إزالة صلاحية المشرف بنجاح.');
     } catch (err) {
-      logFirestoreError(err, OperationType.DELETE, `admins/${uid}`);
+      logFirestoreError(err, OperationType.DELETE, `admins/${adm.uid || adm.email}`);
       setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف المشرف.'));
+    }
+  };
+
+  const handleMakeStudentAdmin = async (st: StudentProfile) => {
+    setAdminAddError('');
+    setAdminAddSuccess('');
+    const emailClean = (st.email || '').trim().toLowerCase();
+    if (!st.uid) {
+      setAdminAddError(`تعذر العثور على معرف الطالب ${st.fullName}.`);
+      return;
+    }
+
+    if (
+      adminsList.some(
+        (a) => a.uid === st.uid || (emailClean && a.email.toLowerCase() === emailClean)
+      )
+    ) {
+      setAdminAddError(`هذا الطالب (${st.fullName}) مسجل كأدمن بالفعل.`);
+      return;
+    }
+
+    try {
+      const displayEmail = emailClean || `${st.uid}@awsim.student`;
+      const uidDocRef = doc(db, 'admins', st.uid);
+      const uidSnap = await getDoc(uidDocRef);
+      await setDoc(uidDocRef, {
+        uid: st.uid,
+        email: displayEmail,
+        fullName: st.fullName.slice(0, 100),
+        addedBy: firebaseUser.email || 'developer',
+        createdAt: uidSnap.exists()
+          ? uidSnap.data().createdAt ?? serverTimestamp()
+          : serverTimestamp(),
+      });
+
+      if (emailClean && !emailClean.includes('/')) {
+        const emailDocRef = doc(db, 'adminEmails', emailClean);
+        const emailSnap = await getDoc(emailDocRef);
+        await setDoc(emailDocRef, {
+          email: emailClean,
+          fullName: st.fullName.slice(0, 100),
+          addedBy: firebaseUser.email || 'developer',
+          createdAt: emailSnap.exists()
+            ? emailSnap.data().createdAt ?? serverTimestamp()
+            : serverTimestamp(),
+        });
+      }
+
+      setAdminAddSuccess(
+        `تمت ترقية الطالب ${st.fullName} إلى مشرف (أدمن) بنجاح! يمكنه الآن الدخول لصفحة الأدمن.`
+      );
+      await fetchMergedAdmins(students);
+    } catch (err) {
+      logFirestoreError(err, OperationType.CREATE, `admins/${st.uid}`);
+      setAdminAddError(getFriendlyFirestoreErrorMessage(err, 'تعذر تعيين الطالب كأدمن.'));
     }
   };
 
@@ -933,6 +1187,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  if (checkingAdmin) {
+    return (
+      <div className="mx-auto max-w-lg py-12 text-center">
+        <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+          جاري التحقق من صلاحيات الإدارة...
+        </p>
+      </div>
+    );
+  }
+
   // On static hosting (Vercel), verify Firebase Admin identity first before asking for passcode
   if (apiAvailable === false && !isFirebaseAdminEmail) {
     return (
@@ -940,10 +1204,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm">
           <ShieldAlert className="mx-auto h-11 w-11 text-amber-600" />
           <h2 className="mt-3 text-lg font-extrabold text-slate-900 dark:text-white">
-            صفحة الإدارة خاصة بالمطور فقط
+            صفحة الإدارة خاصة بالمشرفين فقط
           </h2>
           <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            حساب جوجل المسجل حالياً ({firebaseUser.email}) هو حساب طالب. لفتح لوحة الإدارة ومتابعة الدرجات ونشر الفيديوهات والملخصات، يرجى تسجيل الدخول بحساب المطور المعتمد ({ADMIN_BOOTSTRAP_EMAIL}).
+            حسابك المسجل حالياً ({firebaseUser.email || firebaseUser.uid}) هو حساب طالب. لفتح لوحة الإدارة، يجب تسجيل الدخول بحساب المطور ({ADMIN_BOOTSTRAP_EMAIL}) أو بأحد الحسابات التي تمت ترقيتها كأدمن.
           </p>
         </div>
       </div>
@@ -1079,10 +1343,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 p-7 text-center shadow-sm">
           <ShieldAlert className="mx-auto h-11 w-11 text-amber-600" />
           <h2 className="mt-3 text-lg font-extrabold text-slate-900 dark:text-white">
-            مطلوب تسجيل الدخول بحساب المطور الإداري
+            مطلوب تسجيل الدخول بحساب مشرف معتمد
           </h2>
           <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            تم التحقق من كلمة سر الإدارة بنجاح، ولكن حساب جوجل المسجل حالياً ({firebaseUser.email}) هو حساب طالب. لقراءة قاعدة بيانات الطلاب والدرجات وإضافة الفيديوهات، يرجى تسجيل الدخول بحساب المطور المعتمد ({ADMIN_BOOTSTRAP_EMAIL}).
+            تم التحقق من كلمة سر الإدارة بنجاح، ولكن الحساب المسجل حالياً ({firebaseUser.email || firebaseUser.uid}) هو حساب طالب غير مضاف ضمن قائمة المشرفين.
           </p>
           <button
             onClick={() => setAdminToken(null)}
@@ -1129,7 +1393,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-            لوحة تحكم المطور إسلام · صلاحية كاملة
+            لوحة تحكم الإدارة · {firebaseUser.email || 'مشرف معتمد'}
           </p>
           <h1 className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
             إدارة منصة أوسيم — الطلاب والدرجات والفيديوهات
@@ -1150,6 +1414,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           >
             <ShieldAlert className="h-4 w-4" />
             إدارة الأدمنز والمساعدين
+          </button>
+          <button
+            onClick={() => setActiveTab('announcement')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap"
+          >
+            <Megaphone className="h-4 w-4" />
+            شريط الإشعارات
           </button>
           <button
             onClick={jumpToPublishVideo}
@@ -1292,6 +1563,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <ShieldAlert className="h-4 w-4" />
           إدارة الأدمنز والمساعدين ({adminsList.length + 1})
         </button>
+
+        <button
+          onClick={() => setActiveTab('announcement')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            activeTab === 'announcement'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <Megaphone className="h-4 w-4" />
+          شريط الإشعارات
+        </button>
       </div>
 
       {/* TAB 1: REGISTERED STUDENTS */}
@@ -1387,7 +1670,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <td className="py-3.5 px-3 font-mono-num font-bold">
                           {stAvg !== null ? `${stAvg}%` : '—'}
                         </td>
-                        <td className="py-3.5 px-3">
+                        <td className="py-3.5 px-3 flex items-center gap-3">
                           <button
                             onClick={() => {
                               setSelectedStudentUid(st.uid);
@@ -1397,6 +1680,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           >
                             عرض درجاته
                           </button>
+                          {adminsList.some(
+                            (a) =>
+                              (a.uid && a.uid === st.uid) ||
+                              (st.email && a.email.toLowerCase() === st.email.toLowerCase())
+                          ) || (st.email || '').toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() ? (
+                            <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
+                              أدمن
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => void handleMakeStudentAdmin(st)}
+                              className="text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline whitespace-nowrap"
+                            >
+                              + تعيين أدمن
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -2279,7 +2578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {adminsList.map((adm) => (
-                <div key={adm.uid} className="flex items-center justify-between p-4">
+                <div key={adm.uid || adm.email} className="flex items-center justify-between p-4">
                   <div>
                     <p className="text-sm font-bold text-slate-900 dark:text-white">
                       {adm.email}
@@ -2290,7 +2589,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void handleRemoveAdmin(adm.uid)}
+                    onClick={() => void handleRemoveAdmin(adm)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -2300,6 +2599,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 6: ANNOUNCEMENT BANNER */}
+      {activeTab === 'announcement' && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Megaphone className="h-5 w-5 text-amber-500" />
+              إدارة شريط الإشعارات والإعلانات في المنصة
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              اكتب إعلاناً هاماً لجميع الطلاب (مثل مواعيد المحاضرات، التنبيهات، الامتحانات)، وسيظهر شريط ملون في أعلى المنصة فوراً.
+            </p>
+          </div>
+
+          <form onSubmit={handleSaveAnnouncement} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                نص الإشعار / الإعلان
+              </label>
+              <textarea
+                rows={3}
+                value={announcementMsg}
+                onChange={(e) => setAnnouncementMsg(e.target.value)}
+                placeholder="مثال: تنبيه هام: تم رفع امتحان الفاينل لمادة القانون الإداري وجاري رصد الدرجات..."
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 text-sm text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="checkbox"
+                id="announcementActiveToggle"
+                checked={announcementActive}
+                onChange={(e) => setAnnouncementActive(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#0F2A5F] focus:ring-[#0F2A5F]"
+              />
+              <label htmlFor="announcementActiveToggle" className="text-sm font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                تفعيل وإظهار الشريط في المنصة لجميع الطلاب
+              </label>
+            </div>
+
+            {announcementError && (
+              <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
+                {announcementError}
+              </p>
+            )}
+
+            {announcementSuccess && (
+              <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {announcementSuccess}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingAnnouncement}
+              className="rounded-xl bg-[#0F2A5F] px-6 py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+            >
+              {savingAnnouncement ? 'جاري الحفظ...' : 'حفظ ونشر الإشعار'}
+            </button>
+          </form>
         </div>
       )}
     </div>

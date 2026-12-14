@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Award,
   BookOpen,
@@ -61,9 +61,72 @@ function MainApp() {
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'students' | 'grades' | 'videos' | 'materials'
+    'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement'
   >('students');
   const [adminMaterialSubject, setAdminMaterialSubject] = useState<SubjectId>('law');
+  const [announcement, setAnnouncement] = useState<{ message: string; active: boolean } | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setAnnouncement(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'announcement'),
+      (snap) => {
+        if (snap.exists()) {
+          setAnnouncement(snap.data() as { message: string; active: boolean });
+        } else {
+          setAnnouncement(null);
+        }
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.GET, 'settings/announcement');
+      }
+    );
+    return unsub;
+  }, [authReady, firebaseUser]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkAdmin = async () => {
+      if (!authReady || !firebaseUser) {
+        if (!cancelled) setIsAdminUser(false);
+        return;
+      }
+      const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
+      if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+        if (!cancelled) setIsAdminUser(true);
+        return;
+      }
+      try {
+        const uidSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
+        if (uidSnap.exists()) {
+          if (!cancelled) setIsAdminUser(true);
+          return;
+        }
+      } catch {
+        // ignore single-doc probe failure
+      }
+      if (firebaseUser.emailVerified && lowerEmail) {
+        try {
+          const emailSnap = await getDoc(doc(db, 'adminEmails', lowerEmail));
+          if (emailSnap.exists()) {
+            if (!cancelled) setIsAdminUser(true);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!cancelled) setIsAdminUser(false);
+    };
+    void checkAdmin();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser]);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -363,6 +426,18 @@ function MainApp() {
         </div>
       </header>
 
+      {/* Platform Announcement Banner */}
+      {announcement?.active && announcement?.message?.trim() && (
+        <div className="border-b border-amber-300 dark:border-amber-800 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-400 text-slate-950 px-4 py-2.5 shadow-sm">
+          <div className="mx-auto flex max-w-7xl items-center justify-center gap-2.5 text-center text-xs md:text-sm font-bold">
+            <span className="shrink-0 rounded-md bg-slate-950 px-2 py-0.5 text-[11px] font-extrabold text-amber-300">
+              إشعار هام
+            </span>
+            <span className="leading-relaxed">{announcement.message}</span>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 md:px-8 md:py-8">
         {page === 'home' && (
@@ -516,10 +591,7 @@ function MainApp() {
             studentResults={studentResults}
             videos={videos}
             materials={materials}
-            isAdminUser={
-              firebaseUser.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() &&
-              firebaseUser.emailVerified
-            }
+            isAdminUser={isAdminUser}
             onBack={() => setPage('home')}
             onResultSaved={(res) => setStudentResults((prev) => [res, ...prev])}
             onPlayVideo={(vid) => setActiveVideo(vid)}
