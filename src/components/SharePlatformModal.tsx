@@ -91,9 +91,13 @@ ${shareUrl}`;
           </button>
         </div>
 
-        {isDevPreviewUrl && (
+        {isDevPreviewUrl ? (
           <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/30 p-3.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
-            تنبيه مهم: الرابط الحالي هو رابط المعاينة. قبل الإرسال للدفعة، اضغط على زر النشر (Publish) في المنصة ثم استخدم الرابط العام المنشور ليفتح مع كل الطلاب.
+            تنبيه مهم: الرابط الحالي هو رابط معاينة مؤقت. أرسل للدفعة <strong>الرابط العام المنشور (الدائم)</strong> فقط — وعندها ستصلهم أي تحديثات جديدة للمنصة تلقائياً بدون إرسال رابط جديد كل مرة.
+          </div>
+        ) : (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/80 dark:bg-emerald-950/30 p-3.5 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
+            هذا رابط دائم للمنصة: أي فيديوهات أو ملخصات أو إشعارات أو تحديثات تضيفها تصل للطلاب تلقائياً على نفس الرابط بدون الحاجة لإرساله مرة أخرى.
           </div>
         )}
 

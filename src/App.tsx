@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Award,
   BookOpen,
@@ -89,42 +89,51 @@ function MainApp() {
   }, [authReady, firebaseUser]);
 
   useEffect(() => {
-    let cancelled = false;
-    const checkAdmin = async () => {
-      if (!authReady || !firebaseUser) {
-        if (!cancelled) setIsAdminUser(false);
-        return;
+    if (!authReady || !firebaseUser) {
+      setIsAdminUser(false);
+      return;
+    }
+
+    const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
+    if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      setIsAdminUser(true);
+      return;
+    }
+
+    let isUidAdmin = false;
+    let isEmailAdmin = false;
+    const syncState = () => setIsAdminUser(isUidAdmin || isEmailAdmin);
+
+    const unsubUid = onSnapshot(
+      doc(db, 'admins', firebaseUser.uid),
+      (snap) => {
+        isUidAdmin = snap.exists();
+        syncState();
+      },
+      () => {
+        isUidAdmin = false;
+        syncState();
       }
-      const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
-      if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
-        if (!cancelled) setIsAdminUser(true);
-        return;
-      }
-      try {
-        const uidSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
-        if (uidSnap.exists()) {
-          if (!cancelled) setIsAdminUser(true);
-          return;
+    );
+
+    let unsubEmail: (() => void) | undefined;
+    if (firebaseUser.emailVerified && lowerEmail && !lowerEmail.includes('/')) {
+      unsubEmail = onSnapshot(
+        doc(db, 'adminEmails', lowerEmail),
+        (snap) => {
+          isEmailAdmin = snap.exists();
+          syncState();
+        },
+        () => {
+          isEmailAdmin = false;
+          syncState();
         }
-      } catch {
-        // ignore single-doc probe failure
-      }
-      if (firebaseUser.emailVerified && lowerEmail) {
-        try {
-          const emailSnap = await getDoc(doc(db, 'adminEmails', lowerEmail));
-          if (emailSnap.exists()) {
-            if (!cancelled) setIsAdminUser(true);
-            return;
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (!cancelled) setIsAdminUser(false);
-    };
-    void checkAdmin();
+      );
+    }
+
     return () => {
-      cancelled = true;
+      unsubUid();
+      if (unsubEmail) unsubEmail();
     };
   }, [authReady, firebaseUser]);
 
@@ -190,77 +199,115 @@ function MainApp() {
     }
   }, []);
 
-  const loadStudentResults = useCallback(async (uid: string) => {
-    const path = 'quizResults';
-    try {
-      const q = query(
-        collection(db, path),
-        where('studentUid', '==', uid),
-        limit(100)
-      );
-      const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data() as QuizResultRecord);
-      list.sort((a, b) => {
-        const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
-        const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
-        return tb - ta;
-      });
-      setStudentResults(list);
-    } catch (err) {
-      logFirestoreError(err, OperationType.LIST, path);
+  useEffect(() => {
+    if (!authReady || !firebaseUser) {
+      setLoadingProfile(false);
+      return;
     }
-  }, []);
 
-  const loadVideos = useCallback(async () => {
+    const uid = firebaseUser.uid;
+    const profilePath = `students/${uid}`;
+    setLoadingProfile(true);
+    setProfileLoadError('');
+
+    const unsubProfile = onSnapshot(
+      doc(db, 'students', uid),
+      (snap) => {
+        if (snap.exists()) {
+          setStudentProfile(snap.data() as StudentProfile);
+        } else {
+          setStudentProfile(null);
+        }
+        setProfileLoadError('');
+        setLoadingProfile(false);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.GET, profilePath);
+        setProfileLoadError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تعذر تحميل بيانات الطالب من الخادم. يرجى المحاولة مرة أخرى.'
+          )
+        );
+        setLoadingProfile(false);
+      }
+    );
+
+    return unsubProfile;
+  }, [authReady, firebaseUser]);
+
+  const hasStudentProfile = Boolean(studentProfile);
+  const currentUid = firebaseUser?.uid ?? null;
+
+  useEffect(() => {
+    if (!authReady || !currentUid || !hasStudentProfile) {
+      return;
+    }
+
+    const resultsQuery = query(
+      collection(db, 'quizResults'),
+      where('studentUid', '==', currentUid),
+      limit(100)
+    );
+    const unsubResults = onSnapshot(
+      resultsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as QuizResultRecord);
+        list.sort((a, b) => {
+          const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+          const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+          return tb - ta;
+        });
+        setStudentResults(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'quizResults');
+      }
+    );
+
     setLoadingVideos(true);
-    const path = 'videos';
-    try {
-      const q = query(
-        collection(db, path),
-        where('department', 'in', ['all', 'mis', 'admin']),
-        limit(100)
-      );
-      const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data() as VideoLecture);
-      list.sort((a, b) => a.lectureOrder - b.lectureOrder);
-      setVideos(list);
-    } catch (err) {
-      logFirestoreError(err, OperationType.LIST, path);
-    } finally {
-      setLoadingVideos(false);
-    }
-  }, []);
+    const videosQuery = query(
+      collection(db, 'videos'),
+      where('department', 'in', ['all', 'mis', 'admin']),
+      limit(100)
+    );
+    const unsubVideos = onSnapshot(
+      videosQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as VideoLecture);
+        list.sort((a, b) => a.lectureOrder - b.lectureOrder);
+        setVideos(list);
+        setLoadingVideos(false);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'videos');
+        setLoadingVideos(false);
+      }
+    );
 
-  const loadMaterials = useCallback(async () => {
-    const path = 'studyMaterials';
-    try {
-      const q = query(
-        collection(db, path),
-        where('department', 'in', ['all', 'mis', 'admin']),
-        limit(200)
-      );
-      const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data() as StudyMaterial);
-      list.sort((a, b) => a.itemOrder - b.itemOrder);
-      setMaterials(list);
-    } catch (err) {
-      logFirestoreError(err, OperationType.LIST, path);
-    }
-  }, []);
+    const materialsQuery = query(
+      collection(db, 'studyMaterials'),
+      where('department', 'in', ['all', 'mis', 'admin']),
+      limit(200)
+    );
+    const unsubMaterials = onSnapshot(
+      materialsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as StudyMaterial);
+        list.sort((a, b) => a.itemOrder - b.itemOrder);
+        setMaterials(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'studyMaterials');
+      }
+    );
 
-  useEffect(() => {
-    if (authReady && firebaseUser) {
-      void loadStudentData(firebaseUser.uid);
-    }
-  }, [authReady, firebaseUser, loadStudentData]);
-
-  useEffect(() => {
-    if (authReady && firebaseUser && studentProfile) {
-      void loadStudentResults(firebaseUser.uid);
-      void loadVideos();
-      void loadMaterials();
-    }
-  }, [authReady, firebaseUser, studentProfile, loadStudentResults, loadVideos, loadMaterials]);
+    return () => {
+      unsubResults();
+      unsubVideos();
+      unsubMaterials();
+    };
+  }, [authReady, currentUid, hasStudentProfile]);
 
   if (!authReady || (firebaseUser && loadingProfile)) {
     return (
@@ -593,7 +640,9 @@ function MainApp() {
             materials={materials}
             isAdminUser={isAdminUser}
             onBack={() => setPage('home')}
-            onResultSaved={(res) => setStudentResults((prev) => [res, ...prev])}
+            onResultSaved={(res) =>
+              setStudentResults((prev) => (prev.some((r) => r.id === res.id) ? prev : [res, ...prev]))
+            }
             onPlayVideo={(vid) => setActiveVideo(vid)}
             onOpenAdminMaterials={(subjectId) => {
               setAdminMaterialSubject(subjectId);
@@ -629,8 +678,8 @@ function MainApp() {
             materials={materials}
             initialTab={adminInitialTab}
             initialMaterialSubject={adminMaterialSubject}
-            onVideosChanged={() => void loadVideos()}
-            onMaterialsChanged={() => void loadMaterials()}
+            onVideosChanged={() => {}}
+            onMaterialsChanged={() => {}}
             onPlayVideo={(vid) => setActiveVideo(vid)}
             onOpenShare={() => setShowShareModal(true)}
           />
