@@ -162,7 +162,14 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               }`}
             >
               <ClipboardCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
-              <span className="truncate">الاختبارات (80)</span>
+              <span className="truncate">
+                الاختبارات (
+                {(['easy', 'medium', 'hard', 'final'] as QuizDifficulty[]).reduce(
+                  (sum, d) => sum + course.quizzes[d].questions.length,
+                  0
+                )}
+                )
+              </span>
             </button>
           </div>
         </div>

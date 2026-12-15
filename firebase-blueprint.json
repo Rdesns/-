@@ -400,6 +400,166 @@
         }
       },
       "required": ["salt", "hash", "updatedBy", "updatedAt"]
+    },
+    "ExamConfig": {
+      "title": "ExamConfig",
+      "description": "Admin-customized exam configuration and question bank (1 to 100 questions) per subject and difficulty level.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["law", "economics", "accounting", "management", "english1"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard", "final"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "timeLimitMinutes": {
+          "type": "integer"
+        },
+        "questionCount": {
+          "type": "integer"
+        },
+        "questions": {
+          "type": "array",
+          "description": "List of 1 to 100 MCQ questions for this exam level"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "subjectId",
+        "difficulty",
+        "title",
+        "subtitle",
+        "timeLimitMinutes",
+        "questionCount",
+        "questions",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Student support inquiry or message and direct admin reply.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "studentEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "studentPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "studentCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "department": {
+          "type": "string",
+          "enum": ["mis", "admin"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["general", "curriculum", "exams", "technical"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "replied", "closed"]
+        },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "repliedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "repliedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "studentPhone",
+        "studentCode",
+        "department",
+        "category",
+        "subject",
+        "message",
+        "status",
+        "adminReply",
+        "repliedByName",
+        "repliedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -434,6 +594,14 @@
     "/adminSecurity/{settingId}": {
       "schema": { "$ref": "#/entities/AdminPasscodeSetting" },
       "description": "Admin-only security settings including shared admin panel passcode hash."
+    },
+    "/examConfigs/{examId}": {
+      "schema": { "$ref": "#/entities/ExamConfig" },
+      "description": "Admin-customized exam settings and up to 100 questions per subject/level."
+    },
+    "/supportMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Student support messages and direct admin replies."
     }
   }
 }

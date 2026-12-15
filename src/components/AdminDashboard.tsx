@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -16,9 +17,11 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
+  ClipboardCheck,
   ExternalLink,
   FileText,
   Film,
+  Headphones,
   Image as ImageIcon,
   KeyRound,
   Link2,
@@ -50,16 +53,20 @@ import {
 import { resolveImageDisplayUrl } from '../lib/mediaUrls';
 import {
   DepartmentId,
+  ExamConfigRecord,
   QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
   StudyMaterial,
   StudyMaterialType,
   SubjectId,
+  SupportMessageRecord,
   VideoDepartmentFilter,
   VideoLecture,
   VideoServerType,
 } from '../types';
+import { AdminSupportTab } from './AdminSupportTab';
+import { ExamManagerTab } from './ExamManagerTab';
 
 interface AdminUserRecord {
   uid: string;
@@ -109,7 +116,16 @@ interface AdminDashboardProps {
   firebaseUser: User;
   videos: VideoLecture[];
   materials: StudyMaterial[];
-  initialTab?: 'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement';
+  examConfigs?: Record<string, ExamConfigRecord>;
+  initialTab?:
+    | 'students'
+    | 'grades'
+    | 'videos'
+    | 'materials'
+    | 'exams'
+    | 'support'
+    | 'admins'
+    | 'announcement';
   initialMaterialSubject?: SubjectId;
   onVideosChanged: () => void;
   onMaterialsChanged: () => void;
@@ -121,6 +137,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   firebaseUser,
   videos,
   materials,
+  examConfigs = {},
   initialTab = 'students',
   initialMaterialSubject = 'law',
   onVideosChanged,
@@ -148,10 +165,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Admin panel state
   const [activeTab, setActiveTab] = useState<
-    'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement'
+    | 'students'
+    | 'grades'
+    | 'videos'
+    | 'materials'
+    | 'exams'
+    | 'support'
+    | 'admins'
+    | 'announcement'
   >(initialTab);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
+  const [loadingSupportMessages, setLoadingSupportMessages] = useState(false);
+  const [supportMessagesError, setSupportMessagesError] = useState('');
+  const [supportRetryTick, setSupportRetryTick] = useState(0);
   const [adminsList, setAdminsList] = useState<AdminUserRecord[]>([]);
   const [checkingAdmin, setCheckingAdmin] = useState<boolean>(true);
   const [isFirebaseAdminEmail, setIsFirebaseAdminEmail] = useState<boolean>(false);
@@ -835,6 +863,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkingAdmin, isFirebaseAdminEmail, adminUnlocked]);
+
+  useEffect(() => {
+    if (checkingAdmin || !isFirebaseAdminEmail || !adminUnlocked) {
+      setSupportMessages([]);
+      setLoadingSupportMessages(false);
+      setSupportMessagesError('');
+      return;
+    }
+
+    setLoadingSupportMessages(true);
+    setSupportMessagesError('');
+    const supportQuery = query(
+      collection(db, 'supportMessages'),
+      where('department', 'in', ['mis', 'admin']),
+      limit(100)
+    );
+
+    const unsubSupport = onSnapshot(
+      supportQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as SupportMessageRecord);
+        list.sort((a, b) => {
+          const aOpen = a.status === 'open' ? 0 : 1;
+          const bOpen = b.status === 'open' ? 0 : 1;
+          if (aOpen !== bOpen) return aOpen - bOpen;
+          const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+          const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+          return tb - ta;
+        });
+        setSupportMessages(list);
+        setLoadingSupportMessages(false);
+        setSupportMessagesError('');
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'supportMessages');
+        setSupportMessagesError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تعذر تحميل رسائل الدعم من قاعدة البيانات.'
+          )
+        );
+        setLoadingSupportMessages(false);
+      }
+    );
+
+    return unsubSupport;
+  }, [checkingAdmin, isFirebaseAdminEmail, adminUnlocked, supportRetryTick]);
 
   const trySyncServerToken = async (passcode: string) => {
     if (apiAvailable !== true) return;
@@ -1726,6 +1801,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return true;
   });
 
+  const openSupportCount = supportMessages.filter((m) => m.status === 'open').length;
+
   return (
     <div className="space-y-5 sm:space-y-6 min-w-0 max-w-full">
       {/* Admin Top Header */}
@@ -1746,6 +1823,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           >
             <ImageIcon className="h-4 w-4" />
             إضافة صور ملخصات و PDF
+          </button>
+          <button
+            onClick={() => setActiveTab('exams')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-700 transition-colors whitespace-nowrap"
+          >
+            <ClipboardCheck className="h-4 w-4" />
+            تحديث الامتحانات والأسئلة
+          </button>
+          <button
+            onClick={() => setActiveTab('support')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors whitespace-nowrap"
+          >
+            <Headphones className="h-4 w-4" />
+            رسائل الدعم {openSupportCount > 0 ? `(${openSupportCount})` : ''}
           </button>
           <button
             onClick={() => setActiveTab('admins')}
@@ -1890,6 +1981,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         >
           <ImageIcon className="h-4 w-4" />
           صور الملخصات و PDF ({materials.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab('exams')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            activeTab === 'exams'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <ClipboardCheck className="h-4 w-4" />
+          الامتحانات والأسئلة
+        </button>
+
+        <button
+          onClick={() => setActiveTab('support')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            activeTab === 'support'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <Headphones className="h-4 w-4" />
+          رسائل الدعم ({openSupportCount > 0 ? `${openSupportCount} جديد` : supportMessages.length})
         </button>
 
         <button
@@ -3228,6 +3343,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </form>
         </div>
+      )}
+
+      {/* TAB 7: EXAM & QUESTION BANK MANAGER */}
+      {activeTab === 'exams' && (
+        <ExamManagerTab firebaseUid={firebaseUser.uid} examConfigs={examConfigs} />
+      )}
+
+      {/* TAB 8: SUPPORT MESSAGES INBOX */}
+      {activeTab === 'support' && (
+        <AdminSupportTab
+          firebaseUser={firebaseUser}
+          messages={supportMessages}
+          loadingMessages={loadingSupportMessages}
+          messagesError={supportMessagesError}
+          onRetryLoad={() => setSupportRetryTick((t) => t + 1)}
+        />
       )}
     </div>
   );

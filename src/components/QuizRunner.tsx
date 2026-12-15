@@ -42,7 +42,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const questions = quiz.questions;
-  const currentQ = questions[currentIndex];
+  const safeCurrentIndex = Math.min(currentIndex, Math.max(0, questions.length - 1));
+  const currentQ = questions[safeCurrentIndex];
   const answeredCount = Object.keys(answers).length;
 
   useEffect(() => {
@@ -340,7 +341,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 md:p-8 shadow-sm">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="font-mono-num font-semibold">
-              سؤال {currentIndex + 1} من {questions.length}
+              سؤال {safeCurrentIndex + 1} من {questions.length}
             </span>
             <span>{isPracticeMode ? 'تدريب فوري مع الشرح' : 'امتحان نهائي (النتيجة بعد التسليم)'}</span>
           </div>
@@ -400,14 +401,14 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           <div className="mt-8 flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-5">
             <button
               type="button"
-              disabled={currentIndex === 0}
-              onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+              disabled={safeCurrentIndex === 0}
+              onClick={() => setCurrentIndex((prev) => Math.max(0, Math.min(prev, questions.length - 1) - 1))}
               className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[44px]"
             >
               السابق
             </button>
 
-            {currentIndex < questions.length - 1 ? (
+            {safeCurrentIndex < questions.length - 1 ? (
               <button
                 type="button"
                 onClick={() => setCurrentIndex((prev) => Math.min(questions.length - 1, prev + 1))}
@@ -438,10 +439,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-5 gap-2 max-h-72 overflow-y-auto pr-1">
             {questions.map((q, idx) => {
               const answered = answers[q.id] !== undefined;
-              const isCurrent = idx === currentIndex;
+              const isCurrent = idx === safeCurrentIndex;
               return (
                 <button
                   key={q.id}

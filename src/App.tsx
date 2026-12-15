@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   Film,
   GraduationCap,
+  Headphones,
   Home,
   LogOut,
   Menu,
@@ -24,10 +25,12 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentGradesPage } from './components/StudentGradesPage';
 import { StudyWheelSection } from './components/StudyWheelSection';
+import { SupportPage } from './components/SupportPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
 import { COURSES, DEPARTMENT_LABELS } from './data/subjects';
+import { getCourseTotalQuestions, resolveCourseWithConfigs } from './lib/examConfig';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
@@ -37,14 +40,16 @@ import {
   OperationType,
 } from './lib/firebase';
 import {
+  ExamConfigRecord,
   QuizResultRecord,
   StudentProfile,
   StudyMaterial,
   SubjectId,
+  SupportMessageRecord,
   VideoLecture,
 } from './types';
 
-type PageView = 'home' | 'course' | 'videos' | 'grades' | 'admin';
+type PageView = 'home' | 'course' | 'videos' | 'grades' | 'support' | 'admin';
 
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -58,14 +63,23 @@ function MainApp() {
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('law');
 
   const [studentResults, setStudentResults] = useState<QuizResultRecord[]>([]);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
   const [videos, setVideos] = useState<VideoLecture[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
+  const [examConfigs, setExamConfigs] = useState<Record<string, ExamConfigRecord>>({});
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'students' | 'grades' | 'videos' | 'materials' | 'admins' | 'announcement'
+    | 'students'
+    | 'grades'
+    | 'videos'
+    | 'materials'
+    | 'exams'
+    | 'support'
+    | 'admins'
+    | 'announcement'
   >('students');
   const [adminMaterialSubject, setAdminMaterialSubject] = useState<SubjectId>('law');
   const [announcement, setAnnouncement] = useState<{ message: string; active: boolean } | null>(null);
@@ -179,8 +193,10 @@ function MainApp() {
       if (!user) {
         setStudentProfile(null);
         setStudentResults([]);
+        setSupportMessages([]);
         setVideos([]);
         setMaterials([]);
+        setExamConfigs({});
         setProfileLoadError('');
         setPage('home');
       }
@@ -315,10 +331,52 @@ function MainApp() {
       }
     );
 
+    const examConfigsQuery = query(
+      collection(db, 'examConfigs'),
+      where('subjectId', 'in', ['law', 'economics', 'accounting', 'management', 'english1']),
+      limit(25)
+    );
+    const unsubExamConfigs = onSnapshot(
+      examConfigsQuery,
+      (snap) => {
+        const map: Record<string, ExamConfigRecord> = {};
+        snap.docs.forEach((d) => {
+          map[d.id] = d.data() as ExamConfigRecord;
+        });
+        setExamConfigs(map);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'examConfigs');
+      }
+    );
+
+    const supportQuery = query(
+      collection(db, 'supportMessages'),
+      where('studentUid', '==', currentUid),
+      limit(50)
+    );
+    const unsubSupport = onSnapshot(
+      supportQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as SupportMessageRecord);
+        list.sort((a, b) => {
+          const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+          const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+          return tb - ta;
+        });
+        setSupportMessages(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'supportMessages');
+      }
+    );
+
     return () => {
       unsubResults();
       unsubVideos();
       unsubMaterials();
+      unsubExamConfigs();
+      unsubSupport();
     };
   }, [authReady, currentUid, hasStudentProfile]);
 
@@ -388,7 +446,8 @@ function MainApp() {
     );
   }
 
-  const activeCourse = COURSES.find((c) => c.id === selectedSubjectId) || COURSES[0];
+  const baseActiveCourse = COURSES.find((c) => c.id === selectedSubjectId) || COURSES[0];
+  const activeCourse = resolveCourseWithConfigs(baseActiveCourse, examConfigs);
 
   const openCourse = (subjectId: SubjectId) => {
     setSelectedSubjectId(subjectId);
@@ -465,6 +524,16 @@ function MainApp() {
               }`}
             >
               درجاتي وحسابي
+            </button>
+            <button
+              onClick={() => navigateTo('support')}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
+                page === 'support'
+                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+                  : ''
+              }`}
+            >
+              تواصل مع الدعم
             </button>
             <button
               onClick={() => navigateTo('admin')}
@@ -590,7 +659,7 @@ function MainApp() {
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
                 <p className="text-xs text-slate-500 dark:text-slate-400">بنك الأسئلة المتدرج</p>
                 <p className="mt-2 font-mono-num text-2xl font-extrabold text-[#0F2A5F] dark:text-blue-400">
-                  400 سؤال
+                  {COURSES.reduce((sum, c) => sum + getCourseTotalQuestions(c, examConfigs), 0)} سؤال
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
@@ -656,7 +725,8 @@ function MainApp() {
 
                       <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
                         <span className="text-slate-500 dark:text-slate-400">
-                          {course.lessons.length} محاضرات · {course.summaries.length} ملخصات · 80 سؤالاً
+                          {course.lessons.length} محاضرات · {course.summaries.length} ملخصات ·{' '}
+                          {getCourseTotalQuestions(course, examConfigs)} سؤالاً
                         </span>
                         <span className="inline-flex items-center gap-1 font-bold text-[#0F2A5F] dark:text-blue-400 shrink-0">
                           {bestPercent !== null ? `أعلى درجة ${bestPercent}%` : 'دخول المادة'}
@@ -712,11 +782,16 @@ function MainApp() {
           />
         )}
 
+        {page === 'support' && (
+          <SupportPage student={studentProfile} messages={supportMessages} />
+        )}
+
         {page === 'admin' && (
           <AdminDashboard
             firebaseUser={firebaseUser}
             videos={videos}
             materials={materials}
+            examConfigs={examConfigs}
             initialTab={adminInitialTab}
             initialMaterialSubject={adminMaterialSubject}
             onVideosChanged={() => {}}
@@ -736,7 +811,7 @@ function MainApp() {
 
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics <= 15% Viewport Cap) */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md pb-safe">
-        <div className="grid grid-cols-4 h-16 items-center">
+        <div className="grid grid-cols-5 h-16 items-center">
           <button
             onClick={() => navigateTo('home')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
@@ -771,6 +846,18 @@ function MainApp() {
           >
             <Award className="h-5 w-5" />
             <span className="text-[11px]">درجاتي</span>
+          </button>
+
+          <button
+            onClick={() => navigateTo('support')}
+            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
+              page === 'support'
+                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Headphones className="h-5 w-5" />
+            <span className="text-[11px]">الدعم</span>
           </button>
 
           <button
@@ -861,6 +948,24 @@ function MainApp() {
                 >
                   <Award className="h-4 w-4 shrink-0" />
                   <span>درجاتي وحسابي</span>
+                </button>
+                <button
+                  onClick={() => navigateTo('support')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'support'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Headphones className="h-4 w-4 shrink-0" />
+                    <span>تواصل مع الدعم</span>
+                  </span>
+                  {supportMessages.filter((m) => m.status === 'replied').length > 0 && (
+                    <span className="font-mono-num text-xs opacity-80">
+                      {supportMessages.filter((m) => m.status === 'replied').length} رد
+                    </span>
+                  )}
                 </button>
                 <button
                   onClick={() => navigateTo('admin')}
@@ -956,7 +1061,9 @@ function MainApp() {
       )}
 
       {/* WhatsApp Support Floating Icon */}
-      <WhatsAppSupportButton />
+      {page !== 'support' && (
+        <WhatsAppSupportButton onOpenSupportPage={() => navigateTo('support')} />
+      )}
     </div>
   );
 }

@@ -111,3 +111,38 @@ export interface StudyMaterial {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface ExamConfigRecord {
+  id: string;
+  subjectId: SubjectId;
+  difficulty: QuizDifficulty;
+  title: string;
+  subtitle: string;
+  timeLimitMinutes: number;
+  questionCount: number;
+  questions: QuizQuestion[];
+  updatedByUid?: string;
+  updatedAt?: unknown;
+}
+
+export type SupportCategory = 'general' | 'curriculum' | 'exams' | 'technical';
+export type SupportStatus = 'open' | 'replied' | 'closed';
+
+export interface SupportMessageRecord {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  studentEmail: string;
+  studentPhone: string;
+  studentCode: string;
+  department: DepartmentId;
+  category: SupportCategory;
+  subject: string;
+  message: string;
+  status: SupportStatus;
+  adminReply: string;
+  repliedByName: string;
+  repliedByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

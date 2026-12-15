@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
-import { MessageCircle, PhoneCall, X } from 'lucide-react';
+import { Headphones, MessageCircle, PhoneCall, X } from 'lucide-react';
 
 const WHATSAPP_NUMBER = '201070445037';
 const DISPLAY_PHONE = '01070445037';
 
-export const WhatsAppSupportButton: React.FC = () => {
+interface WhatsAppSupportButtonProps {
+  onOpenSupportPage?: () => void;
+}
+
+export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
+  onOpenSupportPage,
+}) => {
   const [open, setOpen] = useState(false);
 
   const defaultMessage = encodeURIComponent(
@@ -36,7 +42,7 @@ export const WhatsAppSupportButton: React.FC = () => {
 
           <div className="mt-3 space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
             <p className="leading-relaxed">
-              واجهت مشكلة في تسجيل الدخول أو فتح فيديو أو استفسار عن مادة؟ تواصل مباشرة عبر واتساب.
+              واجهت مشكلة في تسجيل الدخول أو فتح فيديو أو استفسار عن مادة؟ تواصل مباشرة عبر صفحة الدعم أو واتساب.
             </p>
             <div className="flex items-center gap-2 font-mono-num text-sm font-semibold text-slate-900 dark:text-white">
               <PhoneCall className="h-4 w-4 text-emerald-600" />
@@ -44,15 +50,30 @@ export const WhatsAppSupportButton: React.FC = () => {
             </div>
           </div>
 
-          <a
-            href={whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
-          >
-            <MessageCircle className="h-4 w-4" />
-            مراسلة إسلام على واتساب
-          </a>
+          <div className="mt-4 space-y-2">
+            {onOpenSupportPage && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenSupportPage();
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] py-2.5 text-sm font-semibold text-white hover:bg-[#173B82] transition-colors"
+              >
+                <Headphones className="h-4 w-4" />
+                إرسال رسالة داخل المنصة
+              </button>
+            )}
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+            >
+              <MessageCircle className="h-4 w-4" />
+              مراسلة إسلام على واتساب
+            </a>
+          </div>
         </div>
       )}
 
