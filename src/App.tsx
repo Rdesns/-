@@ -1,16 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import {
   Award,
   BookOpen,
   ChevronLeft,
   Film,
   GraduationCap,
-  Headphones,
   Home,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   Share2,
   Shield,
@@ -23,23 +34,26 @@ import { CourseWorkspace } from './components/CourseWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SharePlatformModal } from './components/SharePlatformModal';
+import { StudentChatPage } from './components/StudentChatPage';
 import { StudentGradesPage } from './components/StudentGradesPage';
 import { StudyWheelSection } from './components/StudyWheelSection';
 import { SupportPage } from './components/SupportPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
-import { COURSES, DEPARTMENT_LABELS } from './data/subjects';
+import { COURSE_MAP, COURSES, DEPARTMENT_LABELS } from './data/subjects';
 import { getCourseTotalQuestions, resolveCourseWithConfigs } from './lib/examConfig';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
   db,
+  FIELD_LIMITS,
   getFriendlyFirestoreErrorMessage,
   logFirestoreError,
   OperationType,
 } from './lib/firebase';
 import {
+  ChatSettingsRecord,
   ExamConfigRecord,
   QuizResultRecord,
   StudentProfile,
@@ -49,7 +63,57 @@ import {
   VideoLecture,
 } from './types';
 
-type PageView = 'home' | 'course' | 'videos' | 'grades' | 'support' | 'admin';
+type PageView = 'home' | 'course' | 'videos' | 'grades' | 'chat' | 'support' | 'admin';
+
+function getOrCreateTabSessionId(): string {
+  const storageKey = 'awsim_tab_session_id';
+  try {
+    const existing = sessionStorage.getItem(storageKey);
+    if (existing && FIELD_LIMITS.ID_PATTERN.test(existing)) {
+      return existing;
+    }
+    const created = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem(storageKey, created);
+    return created;
+  } catch {
+    return `tab_${Date.now().toString(36)}`;
+  }
+}
+
+function detectDeviceLabel(): string {
+  if (typeof navigator === 'undefined') return 'جهاز متصفح';
+  const ua = navigator.userAgent || '';
+  if (/iPhone/i.test(ua)) return 'آيفون (iPhone)';
+  if (/iPad/i.test(ua)) return 'آيباد (iPad)';
+  if (/Android/i.test(ua)) {
+    return /Mobile/i.test(ua) ? 'هاتف أندرويد' : 'جهاز لوحي أندرويد';
+  }
+  if (/Windows/i.test(ua)) return 'كمبيوتر (Windows)';
+  if (/Macintosh|Mac OS/i.test(ua)) return 'كمبيوتر (Mac)';
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    return 'هاتف محمول';
+  }
+  return 'كمبيوتر';
+}
+
+function getCurrentPageLabel(page: PageView, subjectId: SubjectId): string {
+  switch (page) {
+    case 'home':
+      return 'الرئيسية والمواد';
+    case 'course':
+      return COURSE_MAP[subjectId]?.name || 'صفحة المادة';
+    case 'videos':
+      return 'فيديوهات الشرح';
+    case 'grades':
+      return 'درجاتي وحسابي';
+    case 'chat':
+      return 'محادثة الطلاب';
+    case 'support':
+      return 'تواصل مع الدعم';
+    case 'admin':
+      return 'لوحة الإدارة';
+  }
+}
 
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -78,11 +142,13 @@ function MainApp() {
     | 'materials'
     | 'exams'
     | 'support'
+    | 'chat'
     | 'admins'
     | 'announcement'
   >('students');
   const [adminMaterialSubject, setAdminMaterialSubject] = useState<SubjectId>('law');
   const [announcement, setAnnouncement] = useState<{ message: string; active: boolean } | null>(null);
+  const [chatSettings, setChatSettings] = useState<ChatSettingsRecord | null>(null);
   const [isAdminUser, setIsAdminUser] = useState(false);
 
   useEffect(() => {
@@ -97,9 +163,10 @@ function MainApp() {
   useEffect(() => {
     if (!authReady || !firebaseUser) {
       setAnnouncement(null);
+      setChatSettings(null);
       return;
     }
-    const unsub = onSnapshot(
+    const unsubAnnouncement = onSnapshot(
       doc(db, 'settings', 'announcement'),
       (snap) => {
         if (snap.exists()) {
@@ -112,7 +179,23 @@ function MainApp() {
         logFirestoreError(err, OperationType.GET, 'settings/announcement');
       }
     );
-    return unsub;
+    const unsubChatSettings = onSnapshot(
+      doc(db, 'chatSettings', 'global'),
+      (snap) => {
+        if (snap.exists()) {
+          setChatSettings(snap.data() as ChatSettingsRecord);
+        } else {
+          setChatSettings(null);
+        }
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.GET, 'chatSettings/global');
+      }
+    );
+    return () => {
+      unsubAnnouncement();
+      unsubChatSettings();
+    };
   }, [authReady, firebaseUser]);
 
   useEffect(() => {
@@ -334,7 +417,7 @@ function MainApp() {
     const examConfigsQuery = query(
       collection(db, 'examConfigs'),
       where('subjectId', 'in', ['law', 'economics', 'accounting', 'management', 'english1']),
-      limit(25)
+      limit(50)
     );
     const unsubExamConfigs = onSnapshot(
       examConfigsQuery,
@@ -380,6 +463,78 @@ function MainApp() {
     };
   }, [authReady, currentUid, hasStudentProfile]);
 
+  const studentDept = studentProfile?.department ?? null;
+  const studentDisplayName = studentProfile?.fullName ?? '';
+
+  useEffect(() => {
+    if (!authReady || !currentUid || !hasStudentProfile || !studentDept) {
+      return;
+    }
+
+    const tabId = getOrCreateTabSessionId();
+    const sessionId = `dev_${currentUid}_${tabId}`
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+    const safeName = (
+      studentDisplayName.trim().length >= 2 ? studentDisplayName.trim() : 'طالب المنصة'
+    ).slice(0, FIELD_LIMITS.FULL_NAME_MAX);
+    const deviceLabel = detectDeviceLabel().slice(0, FIELD_LIMITS.DEVICE_LABEL_MAX);
+    const currentPageLabel = getCurrentPageLabel(page, selectedSubjectId).slice(
+      0,
+      FIELD_LIMITS.PAGE_LABEL_MAX
+    );
+
+    const sendHeartbeat = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void setDoc(doc(db, 'activeSessions', sessionId), {
+        id: sessionId,
+        studentUid: currentUid,
+        studentName: safeName,
+        department: studentDept,
+        deviceLabel,
+        currentPage: currentPageLabel,
+        activeBucket: 'online',
+        lastSeenMs: Math.floor(Date.now()),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient network errors on heartbeat
+      });
+    };
+
+    sendHeartbeat();
+    const intervalId = window.setInterval(sendHeartbeat, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [
+    authReady,
+    currentUid,
+    hasStudentProfile,
+    studentDept,
+    studentDisplayName,
+    page,
+    selectedSubjectId,
+  ]);
+
+  const handleSignOut = async () => {
+    if (currentUid) {
+      const tabId = getOrCreateTabSessionId();
+      const sessionId = `dev_${currentUid}_${tabId}`
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 128);
+      await deleteDoc(doc(db, 'activeSessions', sessionId)).catch(() => {});
+    }
+    await signOut(auth);
+  };
+
   if (!authReady || (firebaseUser && loadingProfile)) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
@@ -416,7 +571,7 @@ function MainApp() {
               إعادة المحاولة
             </button>
             <button
-              onClick={() => void signOut(auth)}
+              onClick={() => void handleSignOut()}
               className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               تبديل الحساب
@@ -470,7 +625,11 @@ function MainApp() {
     .sort((a, b) => a.lectureOrder - b.lectureOrder);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 pb-24 md:pb-10 flex flex-col">
+    <div
+      className={`min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
+        page === 'chat' ? 'pb-16 md:pb-2' : 'pb-24 md:pb-10'
+      }`}
+    >
       {/* Top Bar with 3-Line Menu Trigger */}
       <header className="sticky top-0 z-30 w-full border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-3 sm:gap-6 px-3.5 sm:px-6 md:px-8">
@@ -526,14 +685,14 @@ function MainApp() {
               درجاتي وحسابي
             </button>
             <button
-              onClick={() => navigateTo('support')}
+              onClick={() => navigateTo('chat')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
-                page === 'support'
+                page === 'chat'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              تواصل مع الدعم
+              محادثة الطلاب
             </button>
             <button
               onClick={() => navigateTo('admin')}
@@ -568,7 +727,7 @@ function MainApp() {
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             <button
-              onClick={() => signOut(auth)}
+              onClick={() => void handleSignOut()}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-2.5 sm:px-3.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap shrink-0"
               aria-label="تسجيل الخروج"
               title="تسجيل الخروج"
@@ -593,7 +752,13 @@ function MainApp() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 px-3.5 py-5 sm:px-6 md:px-8 md:py-8">
+      <main
+        className={`mx-auto w-full min-w-0 flex-1 ${
+          page === 'chat'
+            ? 'max-w-[1600px] px-2 py-2 sm:px-4 sm:py-3'
+            : 'max-w-7xl px-3.5 py-5 sm:px-6 md:px-8 md:py-8'
+        }`}
+      >
         {page === 'home' && (
           <div className="space-y-8">
             {/* Academic Hero Split */}
@@ -607,7 +772,7 @@ function MainApp() {
                     منصة المذاكرة والاختبارات — الفرقة الأولى معهد أوسيم
                   </h1>
                   <p className="mt-3 text-sm md:text-base leading-relaxed text-slate-600 dark:text-slate-300">
-                    اختر أي مادة للوصول الفوري إلى الشرح التفصيلي، الملخصات المركزة، فيديوهات الشرح المدمجة، وبنوك الأسئلة المتدرجة (سهل · متوسط · صعب · امتحان فاينل).
+                    اختر أي مادة للوصول الفوري إلى الشرح التفصيلي، الملخصات المركزة، فيديوهات الشرح المدمجة، وبنوك الأسئلة المتدرجة (سهل · متوسط · صعب · صح وغلط · امتحان فاينل).
                   </p>
                 </div>
 
@@ -782,6 +947,15 @@ function MainApp() {
           />
         )}
 
+        {page === 'chat' && (
+          <StudentChatPage
+            student={studentProfile}
+            isAdminUser={isAdminUser}
+            chatLocked={Boolean(chatSettings?.locked)}
+            chatLockedMessage={chatSettings?.lockedMessage || ''}
+          />
+        )}
+
         {page === 'support' && (
           <SupportPage student={studentProfile} messages={supportMessages} />
         )}
@@ -792,6 +966,8 @@ function MainApp() {
             videos={videos}
             materials={materials}
             examConfigs={examConfigs}
+            chatLocked={Boolean(chatSettings?.locked)}
+            chatLockedMessage={chatSettings?.lockedMessage || ''}
             initialTab={adminInitialTab}
             initialMaterialSubject={adminMaterialSubject}
             onVideosChanged={() => {}}
@@ -802,12 +978,14 @@ function MainApp() {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-5 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-        <p>
-          أكاديمية أوسيم · المعهد العالي للعلوم الإدارية بأوسيم · تطوير: <strong className="text-slate-800 dark:text-slate-200">إسلام</strong> · الدعم الفني واتساب: <span className="font-mono-num" dir="ltr">01070445037</span>
-        </p>
-      </footer>
+      {/* Quiet Footer (hidden on full-height chat screen to maximize chat viewport) */}
+      {page !== 'chat' && (
+        <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-5 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+          <p>
+            أكاديمية أوسيم · المعهد العالي للعلوم الإدارية بأوسيم · تطوير: <strong className="text-slate-800 dark:text-slate-200">إسلام</strong> · الدعم الفني واتساب: <span className="font-mono-num" dir="ltr">01070445037</span>
+          </p>
+        </footer>
+      )}
 
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics <= 15% Viewport Cap) */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md pb-safe">
@@ -849,15 +1027,15 @@ function MainApp() {
           </button>
 
           <button
-            onClick={() => navigateTo('support')}
+            onClick={() => navigateTo('chat')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'support'
+              page === 'chat'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Headphones className="h-5 w-5" />
-            <span className="text-[11px]">الدعم</span>
+            <MessageSquare className="h-5 w-5" />
+            <span className="text-[11px]">المحادثة</span>
           </button>
 
           <button
@@ -950,22 +1128,15 @@ function MainApp() {
                   <span>درجاتي وحسابي</span>
                 </button>
                 <button
-                  onClick={() => navigateTo('support')}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
-                    page === 'support'
+                  onClick={() => navigateTo('chat')}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'chat'
                       ? 'bg-[#0F2A5F] text-white'
                       : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Headphones className="h-4 w-4 shrink-0" />
-                    <span>تواصل مع الدعم</span>
-                  </span>
-                  {supportMessages.filter((m) => m.status === 'replied').length > 0 && (
-                    <span className="font-mono-num text-xs opacity-80">
-                      {supportMessages.filter((m) => m.status === 'replied').length} رد
-                    </span>
-                  )}
+                  <MessageSquare className="h-4 w-4 shrink-0" />
+                  <span>محادثة الطلاب المباشرة</span>
                 </button>
                 <button
                   onClick={() => navigateTo('admin')}
@@ -1034,7 +1205,7 @@ function MainApp() {
               </div>
               <button
                 type="button"
-                onClick={() => signOut(auth)}
+                onClick={() => void handleSignOut()}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
@@ -1060,9 +1231,12 @@ function MainApp() {
         <SharePlatformModal onClose={() => setShowShareModal(false)} />
       )}
 
-      {/* WhatsApp Support Floating Icon */}
-      {page !== 'support' && (
-        <WhatsAppSupportButton onOpenSupportPage={() => navigateTo('support')} />
+      {/* Support + WhatsApp Floating Stack (hidden inside full-screen chat so it never covers the send box) */}
+      {page !== 'chat' && (
+        <WhatsAppSupportButton
+          hideSupportShortcut={page === 'support'}
+          onOpenSupportPage={() => navigateTo('support')}
+        />
       )}
     </div>
   );

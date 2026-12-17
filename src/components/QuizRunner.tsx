@@ -15,6 +15,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { formatArabicDateTime } from '../lib/formatters';
 import { QuizLevelBank, QuizResultRecord, StudentProfile, SubjectCourse } from '../types';
 import { CertificateCard } from './CertificateCard';
 
@@ -41,6 +42,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [secondsLeft, setSecondsLeft] = useState(quiz.timeLimitMinutes * 60);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [savedResultId, setSavedResultId] = useState<string>('');
+  const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
 
   const questions = quiz.questions;
@@ -98,7 +100,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
   const handleFinishQuiz = async () => {
     if (submitted || saving) return;
+    const finishDate = new Date();
     setSubmitted(true);
+    setSubmittedAt(finishDate);
     setSaving(true);
     setSaveError('');
 
@@ -127,7 +131,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       await setDoc(doc(db, 'quizResults', resultId), payload);
       onResultSaved({
         ...payload,
-        createdAt: new Date(),
+        createdAt: submittedAt ?? new Date(),
       });
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, path);
@@ -149,6 +153,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSecondsLeft(quiz.timeLimitMinutes * 60);
     setElapsedSeconds(0);
     setSavedResultId('');
+    setSubmittedAt(null);
     setReviewFilter('all');
     setSaveError('');
   };
@@ -207,11 +212,18 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              {saving
-                ? 'جاري حفظ درجتك في سجل الطالب ولوحة الإدارة...'
-                : saveError || 'تم تسجيل الدرجة بنجاح في سجل درجاتك.'}
-            </p>
+            <div className="space-y-1">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {saving
+                  ? 'جاري حفظ درجتك في سجل الطالب ولوحة الإدارة...'
+                  : saveError || 'تم تسجيل الدرجة بنجاح في سجل درجاتك.'}
+              </p>
+              {submittedAt && (
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  وقت التسليم: {formatArabicDateTime(submittedAt)}
+                </p>
+              )}
+            </div>
             <div className="flex items-center gap-3">
               <button
                 onClick={handleRetry}
@@ -455,9 +467,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             {currentQ.question}
           </h3>
 
-          <div className="mt-6 space-y-3">
+          <div
+            className={`mt-6 ${
+              currentQ.options.length === 2
+                ? 'grid grid-cols-1 sm:grid-cols-2 gap-3'
+                : 'space-y-3'
+            }`}
+          >
             {currentQ.options.map((opt, idx) => {
               const isSelected = answers[currentQ.id] === idx;
+              const isTwoOption = currentQ.options.length === 2;
               const cardClass = isSelected
                 ? 'border-[#0F2A5F] bg-[#0F2A5F]/10 dark:border-blue-500 dark:bg-blue-950/40 text-[#0F2A5F] dark:text-blue-200 font-semibold'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-800 dark:text-slate-200 hover:border-[#0F2A5F]';
@@ -467,11 +486,17 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => handleSelectOption(idx)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl border p-4 text-right text-sm transition-all min-h-[52px] ${cardClass}`}
+                  className={`flex w-full items-center ${
+                    isTwoOption ? 'justify-center py-5 text-base font-bold' : 'justify-between p-4 text-right text-sm'
+                  } gap-3 rounded-xl border transition-all min-h-[52px] ${cardClass}`}
                 >
                   <div className="flex items-center gap-3">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-current/20 font-mono-num text-xs font-bold">
-                      {String.fromCharCode(65 + idx)}
+                      {isTwoOption
+                        ? idx === 0
+                          ? '✓'
+                          : '✕'
+                        : String.fromCharCode(65 + idx)}
                     </span>
                     <span className="leading-relaxed">{opt}</span>
                   </div>

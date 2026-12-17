@@ -1,7 +1,7 @@
 export type DepartmentId = 'mis' | 'admin';
 export type VideoDepartmentFilter = 'all' | 'mis' | 'admin';
 export type SubjectId = 'law' | 'economics' | 'accounting' | 'management' | 'english1';
-export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'final';
+export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'final' | 'tf_small' | 'tf_large';
 export type VideoServerType = 'youtube' | 'gdrive' | 'vimeo' | 'mp4' | 'embed';
 
 export interface StudentProfile {
@@ -19,7 +19,7 @@ export interface StudentProfile {
 export interface QuizQuestion {
   id: string;
   question: string;
-  options: [string, string, string, string];
+  options: string[];
   correctIndex: number;
   explanation: string;
 }
@@ -144,5 +144,47 @@ export interface SupportMessageRecord {
   repliedByName: string;
   repliedByUid: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ActiveSessionRecord {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  department: DepartmentId;
+  deviceLabel: string;
+  currentPage: string;
+  activeBucket: 'online';
+  lastSeenMs: number;
+  updatedAt?: unknown;
+}
+
+export type ChatChannel =
+  | 'general'
+  | 'mis'
+  | 'admin'
+  | 'law'
+  | 'economics'
+  | 'accounting'
+  | 'management'
+  | 'english1';
+
+export interface ChatMessageRecord {
+  id: string;
+  channel: ChatChannel;
+  senderUid: string;
+  senderName: string;
+  senderDepartment: DepartmentId;
+  text: string;
+  replyToId: string;
+  replyToName: string;
+  replyToPreview: string;
+  createdAt?: unknown;
+}
+
+export interface ChatSettingsRecord {
+  locked: boolean;
+  lockedMessage: string;
+  updatedByUid?: string;
   updatedAt?: unknown;
 }

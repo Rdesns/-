@@ -105,7 +105,7 @@
         },
         "difficulty": {
           "type": "string",
-          "enum": ["easy", "medium", "hard", "final"]
+          "enum": ["easy", "medium", "hard", "final", "tf_small", "tf_large"]
         },
         "score": {
           "type": "integer"
@@ -418,7 +418,7 @@
         },
         "difficulty": {
           "type": "string",
-          "enum": ["easy", "medium", "hard", "final"]
+          "enum": ["easy", "medium", "hard", "final", "tf_small", "tf_large"]
         },
         "title": {
           "type": "string",
@@ -560,6 +560,156 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ActiveSession": {
+      "title": "ActiveSession",
+      "description": "Live connected device presence heartbeat for an authenticated student session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": ["mis", "admin"]
+        },
+        "deviceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "currentPage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "activeBucket": {
+          "type": "string",
+          "enum": ["online"]
+        },
+        "lastSeenMs": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "studentUid",
+        "studentName",
+        "department",
+        "deviceLabel",
+        "currentPage",
+        "activeBucket",
+        "lastSeenMs",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time student-to-student chat message in general, department, or subject rooms.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["general", "mis", "admin", "law", "economics", "accounting", "management", "english1"]
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "senderDepartment": {
+          "type": "string",
+          "enum": ["mis", "admin"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "replyToId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "replyToName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "replyToPreview": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "senderUid",
+        "senderName",
+        "senderDepartment",
+        "text",
+        "replyToId",
+        "replyToName",
+        "replyToPreview",
+        "createdAt"
+      ]
+    },
+    "ChatSetting": {
+      "title": "ChatSetting",
+      "description": "Admin-controlled lock/open status for student group chat.",
+      "type": "object",
+      "properties": {
+        "locked": {
+          "type": "boolean"
+        },
+        "lockedMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["locked", "lockedMessage", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -602,6 +752,18 @@
     "/supportMessages/{messageId}": {
       "schema": { "$ref": "#/entities/SupportMessage" },
       "description": "Student support messages and direct admin replies."
+    },
+    "/activeSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ActiveSession" },
+      "description": "Active device presence sessions visible to admins."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time student-to-student chat messages."
+    },
+    "/chatSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/ChatSetting" },
+      "description": "Admin-controlled chat lock and status configuration."
     }
   }
 }

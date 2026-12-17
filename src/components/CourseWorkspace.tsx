@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { DIFFICULTY_LABELS } from '../data/subjects';
+import { QUIZ_DIFFICULTIES } from '../lib/examConfig';
 import {
   resolveFileDownloadUrl,
   resolveImageDisplayUrl,
@@ -93,7 +94,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   }
 
   const activeLesson = course.lessons[activeLessonIndex] || course.lessons[0];
-  const quizOrder: QuizDifficulty[] = ['easy', 'medium', 'hard', 'final'];
+  const mcqOrder: QuizDifficulty[] = ['easy', 'medium', 'hard', 'final'];
+  const tfOrder: QuizDifficulty[] = ['tf_small', 'tf_large'];
 
   const getBestScore = (diff: QuizDifficulty) => {
     const matching = studentResults.filter(
@@ -167,7 +169,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               <ClipboardCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="truncate">
                 الاختبارات (
-                {(['easy', 'medium', 'hard', 'final'] as QuizDifficulty[]).reduce(
+                {QUIZ_DIFFICULTIES.reduce(
                   (sum, d) => sum + course.quizzes[d].questions.length,
                   0
                 )}
@@ -513,105 +515,208 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Graded Quizzes + Final Exam */}
+      {/* Tab 3: Graded Quizzes, Final Exam & True/False Quizzes */}
       {activeTab === 'quizzes' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {quizOrder.map((diff) => {
-            const qBank = course.quizzes[diff];
-            const best = getBestScore(diff);
-            const isFinal = diff === 'final';
-            return (
-              <div
-                key={diff}
-                className={`rounded-2xl border p-6 shadow-sm flex flex-col justify-between ${
-                  isFinal
-                    ? 'border-[#0F2A5F] bg-[#0F2A5F] text-white'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={isFinal ? 'text-amber-300 font-bold' : 'text-slate-500 dark:text-slate-400'}>
-                      {DIFFICULTY_LABELS[diff]} · {qBank.questions.length} سؤالاً
-                    </span>
-                    <span className={`font-mono-num ${isFinal ? 'text-slate-200' : 'text-slate-500 dark:text-slate-400'}`}>
-                      {qBank.timeLimitMinutes} دقيقة
-                    </span>
-                  </div>
-
-                  <h3
-                    className={`mt-2 text-lg font-extrabold ${
-                      isFinal ? 'text-white' : 'text-slate-900 dark:text-white'
+        <div className="space-y-8">
+          <div className="space-y-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                اختبارات الاختيار من متعدد والامتحان النهائي
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                تدرّج من المستوى السهل إلى الصعب والفاينل — تظهر النتيجة وتفسير الأخطاء بعد التسليم، وتُمنح شهادة تقدير عند 100%.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {mcqOrder.map((diff) => {
+                const qBank = course.quizzes[diff];
+                const best = getBestScore(diff);
+                const isFinal = diff === 'final';
+                return (
+                  <div
+                    key={diff}
+                    className={`rounded-2xl border p-6 shadow-sm flex flex-col justify-between ${
+                      isFinal
+                        ? 'border-[#0F2A5F] bg-[#0F2A5F] text-white'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                     }`}
                   >
-                    {qBank.title}
-                  </h3>
-                  <p
-                    className={`mt-2 text-xs leading-relaxed ${
-                      isFinal ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {qBank.subtitle}
-                  </p>
-                </div>
+                    <div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={isFinal ? 'text-amber-300 font-bold' : 'text-slate-500 dark:text-slate-400'}>
+                          {DIFFICULTY_LABELS[diff]} · {qBank.questions.length} سؤالاً
+                        </span>
+                        <span className={`font-mono-num ${isFinal ? 'text-slate-200' : 'text-slate-500 dark:text-slate-400'}`}>
+                          {qBank.timeLimitMinutes} دقيقة
+                        </span>
+                      </div>
 
-                <div className="mt-6 pt-4 border-t border-current/10 flex flex-wrap items-center justify-between gap-3">
-                  <div className="text-xs">
-                    {best ? (
-                      <span className={`font-mono-num font-bold ${isFinal ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        أعلى درجة لك: {best.correctAnswers}/{best.totalQuestions} ({best.percentage}%)
-                      </span>
-                    ) : (
-                      <span className={isFinal ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}>
-                        لم يُؤدَّ بعد
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {best && best.percentage === 100 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedCertificate({
-                            id: best.id,
-                            studentName: student.fullName.trim() || best.studentName || 'طالب',
-                            department: student.department,
-                            courseName: course.name,
-                            quizTitle: best.quizTitle || qBank.title,
-                            difficulty: diff,
-                            correctAnswers: best.correctAnswers,
-                            totalQuestions: best.totalQuestions,
-                            createdAt: best.createdAt,
-                          })
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
-                          isFinal
-                            ? 'bg-white/15 text-amber-200 hover:bg-white/25 border border-amber-300/40'
-                            : 'border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                      <h3
+                        className={`mt-2 text-lg font-extrabold ${
+                          isFinal ? 'text-white' : 'text-slate-900 dark:text-white'
                         }`}
                       >
-                        <Award className="h-4 w-4" />
-                        شهادة التقدير
-                      </button>
-                    )}
+                        {qBank.title}
+                      </h3>
+                      <p
+                        className={`mt-2 text-xs leading-relaxed ${
+                          isFinal ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {qBank.subtitle}
+                      </p>
+                    </div>
 
-                    <button
-                      onClick={() => setActiveQuizDifficulty(diff)}
-                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
-                        isFinal
-                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                          : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
-                      }`}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
-                    </button>
+                    <div className="mt-6 pt-4 border-t border-current/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs">
+                        {best ? (
+                          <span className={`font-mono-num font-bold ${isFinal ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            أعلى درجة لك: {best.correctAnswers}/{best.totalQuestions} ({best.percentage}%)
+                          </span>
+                        ) : (
+                          <span className={isFinal ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'}>
+                            لم يُؤدَّ بعد
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {best && best.percentage === 100 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCertificate({
+                                id: best.id,
+                                studentName: student.fullName.trim() || best.studentName || 'طالب',
+                                department: student.department,
+                                courseName: course.name,
+                                quizTitle: best.quizTitle || qBank.title,
+                                difficulty: diff,
+                                correctAnswers: best.correctAnswers,
+                                totalQuestions: best.totalQuestions,
+                                createdAt: best.createdAt,
+                              })
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                              isFinal
+                                ? 'bg-white/15 text-amber-200 hover:bg-white/25 border border-amber-300/40'
+                                : 'border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                            }`}
+                          >
+                            <Award className="h-4 w-4" />
+                            شهادة التقدير
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => setActiveQuizDifficulty(diff)}
+                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                            isFinal
+                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                              : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
+                          }`}
+                        >
+                          <Sparkles className="h-4 w-4" />
+                          {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-slate-200 dark:border-slate-800 pt-6">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                اختبارات الصح والغلط المتدرجة (صغير 10 · كبير 20)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                كويزات تفاعلية بنظام صح وخطأ لتثبيت المفاهيم بسرعة قبل الامتحانات الشاملة.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {tfOrder.map((diff) => {
+                const qBank = course.quizzes[diff];
+                const best = getBestScore(diff);
+                const isLarge = diff === 'tf_large';
+                return (
+                  <div
+                    key={diff}
+                    className={`rounded-2xl border p-6 shadow-sm flex flex-col justify-between ${
+                      isLarge
+                        ? 'border-teal-300 dark:border-teal-900/70 bg-teal-50/40 dark:bg-teal-950/20'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-teal-700 dark:text-teal-400">
+                          {DIFFICULTY_LABELS[diff]} · {qBank.questions.length} سؤالاً
+                        </span>
+                        <span className="font-mono-num text-slate-500 dark:text-slate-400">
+                          {qBank.timeLimitMinutes} دقيقة
+                        </span>
+                      </div>
+
+                      <h3 className="mt-2 text-lg font-extrabold text-slate-900 dark:text-white">
+                        {qBank.title}
+                      </h3>
+                      <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {qBank.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="mt-6 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs">
+                        {best ? (
+                          <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
+                            أعلى درجة لك: {best.correctAnswers}/{best.totalQuestions} ({best.percentage}%)
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">لم يُؤدَّ بعد</span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {best && best.percentage === 100 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCertificate({
+                                id: best.id,
+                                studentName: student.fullName.trim() || best.studentName || 'طالب',
+                                department: student.department,
+                                courseName: course.name,
+                                quizTitle: best.quizTitle || qBank.title,
+                                difficulty: diff,
+                                correctAnswers: best.correctAnswers,
+                                totalQuestions: best.totalQuestions,
+                                createdAt: best.createdAt,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap min-h-[44px]"
+                          >
+                            <Award className="h-4 w-4" />
+                            شهادة التقدير
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => setActiveQuizDifficulty(diff)}
+                          className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 transition-colors whitespace-nowrap min-h-[44px]"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {best ? 'إعادة الكويز' : 'ابدأ كويز صح وغلط'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
       {/* Image Lightbox Modal */}

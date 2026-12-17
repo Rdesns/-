@@ -60,9 +60,12 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [bulkText, setBulkText] = useState('');
 
+  const isTrueFalseLevel =
+    selectedDifficulty === 'tf_small' || selectedDifficulty === 'tf_large';
+
   // New question draft state
   const [newQText, setNewQText] = useState('');
-  const [newOpts, setNewOpts] = useState<[string, string, string, string]>(['', '', '', '']);
+  const [newOpts, setNewOpts] = useState<string[]>(['', '', '', '']);
   const [newCorrectIdx, setNewCorrectIdx] = useState(0);
   const [newExplanation, setNewExplanation] = useState('');
 
@@ -92,6 +95,12 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
       setQuestions(sourceQuiz.questions);
     }
 
+    setNewOpts(
+      selectedDifficulty === 'tf_small' || selectedDifficulty === 'tf_large'
+        ? ['صح', 'خطأ']
+        : ['', '', '', '']
+    );
+    setNewCorrectIdx(0);
     setEditingQuestionId(null);
     setConfirmReset(false);
     setSaveMessage('');
@@ -123,12 +132,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     setQuestions((prev) =>
       prev.map((q) => {
         if (q.id !== qId) return q;
-        const nextOpts: [string, string, string, string] = [...q.options] as [
-          string,
-          string,
-          string,
-          string,
-        ];
+        const nextOpts = [...q.options];
         nextOpts[optIndex] = value;
         return { ...q, options: nextOpts };
       })
@@ -165,20 +169,19 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
       return;
     }
     if (newOpts.some((opt) => !opt.trim())) {
-      setSaveError('يرجى كتابة جميع الاختيارات الأربعة للسؤال.');
+      setSaveError(
+        isTrueFalseLevel
+          ? 'يرجى كتابة نص خياري صح وخطأ.'
+          : 'يرجى كتابة جميع الاختيارات الأربعة للسؤال.'
+      );
       return;
     }
 
     const added: QuizQuestion = {
       id: `q_custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       question: cleanQuestion.slice(0, 600),
-      options: [
-        newOpts[0].trim().slice(0, 260),
-        newOpts[1].trim().slice(0, 260),
-        newOpts[2].trim().slice(0, 260),
-        newOpts[3].trim().slice(0, 260),
-      ],
-      correctIndex: newCorrectIdx,
+      options: newOpts.map((o) => o.trim().slice(0, 260)),
+      correctIndex: Math.max(0, Math.min(newOpts.length - 1, newCorrectIdx)),
       explanation: newExplanation.trim().slice(0, 600),
     };
 
@@ -188,7 +191,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
       setQuestionCount(Math.min(FIELD_LIMITS.EXAM_QUESTIONS_MAX, nextList.length));
     }
     setNewQText('');
-    setNewOpts(['', '', '', '']);
+    setNewOpts(isTrueFalseLevel ? ['صح', 'خطأ'] : ['', '', '', '']);
     setNewCorrectIdx(0);
     setNewExplanation('');
     setShowAddForm(false);
@@ -202,7 +205,11 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     const existingTexts = new Set(questions.map((q) => q.question.trim().toLowerCase()));
     const pool: QuizQuestion[] = [];
 
-    for (const diff of QUIZ_DIFFICULTIES) {
+    const candidateDifficulties: QuizDifficulty[] = isTrueFalseLevel
+      ? ['tf_small', 'tf_large']
+      : ['easy', 'medium', 'hard', 'final'];
+
+    for (const diff of candidateDifficulties) {
       if (diff === selectedDifficulty) continue;
       const otherConfig = examConfigs[getExamConfigId(selectedSubject, diff)];
       const sourceList = otherConfig?.questions?.length
@@ -239,6 +246,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     setSaveError('');
     setSaveMessage('');
 
+    const minLines = isTrueFalseLevel ? 3 : 5;
     const blocks = bulkText
       .split(/\n\s*\n+/)
       .map((b) =>
@@ -247,22 +255,26 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
           .map((line) => line.trim())
           .filter(Boolean)
       )
-      .filter((lines) => lines.length >= 5);
+      .filter((lines) => lines.length >= minLines);
 
     if (blocks.length === 0) {
       setSaveError(
-        'صيغة الاستيراد غير مكتملة. اكتب السؤال في سطر ثم 4 اختيارات (وضع * قبل الإجابة الصحيحة) واترك سطراً فارغاً بين كل سؤال.'
+        isTrueFalseLevel
+          ? 'صيغة الاستيراد غير مكتملة. اكتب العبارة في سطر ثم صح وخطأ في سطرين (وضع * قبل الإجابة الصحيحة) واترك سطراً فارغاً بين كل سؤال.'
+          : 'صيغة الاستيراد غير مكتملة. اكتب السؤال في سطر ثم 4 اختيارات (وضع * قبل الإجابة الصحيحة) واترك سطراً فارغاً بين كل سؤال.'
       );
       return;
     }
 
     const parsed: QuizQuestion[] = [];
     const remainingSlots = FIELD_LIMITS.EXAM_QUESTIONS_MAX - questions.length;
+    const optionSliceEnd = isTrueFalseLevel ? 3 : 5;
+    const explanationIdx = isTrueFalseLevel ? 3 : 5;
 
     for (let i = 0; i < blocks.length && parsed.length < remainingSlots; i++) {
       const lines = blocks[i];
       const qLine = lines[0].replace(/^\d+[.)-]\s*/, '').trim();
-      const rawChoices = lines.slice(1, 5);
+      const rawChoices = lines.slice(1, optionSliceEnd);
       let correctIndex = 0;
       const cleanChoices = rawChoices.map((choice, cIdx) => {
         if (choice.startsWith('*')) {
@@ -270,20 +282,17 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
           return choice.slice(1).trim();
         }
         return choice.replace(/^[أبجدABCDabcd][.)-]\s*/, '').trim();
-      }) as [string, string, string, string];
+      });
 
-      const explanationLine = lines[5] ? lines[5].replace(/^التفسير:\s*/, '').trim() : '';
+      const explanationLine = lines[explanationIdx]
+        ? lines[explanationIdx].replace(/^التفسير:\s*/, '').trim()
+        : '';
 
       if (qLine && cleanChoices.every((c) => c.length > 0)) {
         parsed.push({
           id: `q_bulk_${Date.now()}_${i}`,
           question: qLine.slice(0, 600),
-          options: [
-            cleanChoices[0].slice(0, 260),
-            cleanChoices[1].slice(0, 260),
-            cleanChoices[2].slice(0, 260),
-            cleanChoices[3].slice(0, 260),
-          ],
+          options: cleanChoices.map((c) => c.slice(0, 260)),
           correctIndex,
           explanation: explanationLine.slice(0, 600),
         });
@@ -314,7 +323,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
       FIELD_LIMITS.EXAM_TIME_MIN,
       Math.min(FIELD_LIMITS.EXAM_TIME_MAX, Math.round(Number(timeLimitMinutes) || 20))
     );
-    const cleanQuestions = sanitizeExamQuestions(questions);
+    const cleanQuestions = sanitizeExamQuestions(questions, selectedDifficulty);
 
     if (cleanTitle.length < FIELD_LIMITS.EXAM_TITLE_MIN) {
       setSaveError('يرجى كتابة عنوان واضح للاختبار.');
@@ -436,7 +445,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               2. اختر المستوى / الامتحان
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
               {QUIZ_DIFFICULTIES.map((diff) => {
                 const isCustomized = Boolean(examConfigs[getExamConfigId(selectedSubject, diff)]);
                 const label =
@@ -446,13 +455,17 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
                     ? 'متوسط'
                     : diff === 'hard'
                     ? 'صعب'
-                    : 'الفاينل';
+                    : diff === 'final'
+                    ? 'الفاينل'
+                    : diff === 'tf_small'
+                    ? 'صح وغلط (10)'
+                    : 'صح وغلط (20)';
                 return (
                   <button
                     key={diff}
                     type="button"
                     onClick={() => setSelectedDifficulty(diff)}
-                    className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors ${
+                    className={`rounded-lg px-2 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
                       selectedDifficulty === diff
                         ? 'bg-[#0F2A5F] text-white shadow-sm'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
@@ -735,12 +748,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
                     required
                     value={opt}
                     onChange={(e) => {
-                      const next: [string, string, string, string] = [...newOpts] as [
-                        string,
-                        string,
-                        string,
-                        string,
-                      ];
+                      const next = [...newOpts];
                       next[idx] = e.target.value;
                       setNewOpts(next);
                     }}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { Award, CheckCircle2, Edit3, Save, Trophy } from 'lucide-react';
+import { Award, CheckCircle2, Clock, Edit3, Save, Trophy } from 'lucide-react';
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
 import {
   db,
@@ -9,6 +9,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { formatArabicDateTime } from '../lib/formatters';
 import { DepartmentId, QuizResultRecord, StudentProfile, SubjectId } from '../types';
 import { CertificateData, CertificateModal } from './CertificateCard';
 
@@ -354,6 +355,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
                   <th className="py-3 px-3 font-semibold">المستوى</th>
                   <th className="py-3 px-3 font-semibold">الدرجة</th>
                   <th className="py-3 px-3 font-semibold">النسبة</th>
+                  <th className="py-3 px-3 font-semibold">وقت التسليم</th>
                   <th className="py-3 px-3 font-semibold">الزمن المستغرق</th>
                   <th className="py-3 px-3 font-semibold">الشهادة</th>
                 </tr>
@@ -387,7 +389,13 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
                           {r.percentage}%
                         </span>
                       </td>
-                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          {formatArabicDateTime(r.createdAt)}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {Math.floor(r.durationSeconds / 60)} د {r.durationSeconds % 60} ث
                       </td>
                       <td className="py-3.5 px-3">

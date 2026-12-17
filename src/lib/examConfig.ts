@@ -8,13 +8,24 @@ import {
   SubjectId,
 } from '../types';
 
-export const QUIZ_DIFFICULTIES: QuizDifficulty[] = ['easy', 'medium', 'hard', 'final'];
+export const QUIZ_DIFFICULTIES: QuizDifficulty[] = [
+  'easy',
+  'medium',
+  'hard',
+  'final',
+  'tf_small',
+  'tf_large',
+];
 
 export function getExamConfigId(subjectId: SubjectId, difficulty: QuizDifficulty): string {
   return `${subjectId}_${difficulty}`;
 }
 
-export function sanitizeExamQuestions(rawQuestions: QuizQuestion[]): QuizQuestion[] {
+export function sanitizeExamQuestions(
+  rawQuestions: QuizQuestion[],
+  difficulty?: QuizDifficulty
+): QuizQuestion[] {
+  const isTrueFalse = difficulty === 'tf_small' || difficulty === 'tf_large';
   const cleaned: QuizQuestion[] = [];
   for (let i = 0; i < rawQuestions.length && cleaned.length < FIELD_LIMITS.EXAM_QUESTIONS_MAX; i++) {
     const q = rawQuestions[i];
@@ -23,13 +34,25 @@ export function sanitizeExamQuestions(rawQuestions: QuizQuestion[]): QuizQuestio
     if (!questionText) continue;
 
     const rawOpts = Array.isArray(q.options) ? q.options : [];
-    const opt0 = String(rawOpts[0] ?? '').trim().slice(0, 260) || 'الخيار الأول';
-    const opt1 = String(rawOpts[1] ?? '').trim().slice(0, 260) || 'الخيار الثاني';
-    const opt2 = String(rawOpts[2] ?? '').trim().slice(0, 260) || 'الخيار الثالث';
-    const opt3 = String(rawOpts[3] ?? '').trim().slice(0, 260) || 'الخيار الرابع';
+    const treatAsTwoOptions = isTrueFalse || rawOpts.length === 2;
 
+    const options = treatAsTwoOptions
+      ? [
+          String(rawOpts[0] ?? '').trim().slice(0, 260) || 'صح',
+          String(rawOpts[1] ?? '').trim().slice(0, 260) || 'خطأ',
+        ]
+      : [
+          String(rawOpts[0] ?? '').trim().slice(0, 260) || 'الخيار الأول',
+          String(rawOpts[1] ?? '').trim().slice(0, 260) || 'الخيار الثاني',
+          String(rawOpts[2] ?? '').trim().slice(0, 260) || 'الخيار الثالث',
+          String(rawOpts[3] ?? '').trim().slice(0, 260) || 'الخيار الرابع',
+        ];
+
+    const maxIdx = options.length - 1;
     const rawIdx = Number(q.correctIndex);
-    const correctIndex = Number.isFinite(rawIdx) ? Math.max(0, Math.min(3, Math.floor(rawIdx))) : 0;
+    const correctIndex = Number.isFinite(rawIdx)
+      ? Math.max(0, Math.min(maxIdx, Math.floor(rawIdx)))
+      : 0;
 
     const idBase =
       typeof q.id === 'string' && FIELD_LIMITS.ID_PATTERN.test(q.id.trim())
@@ -39,7 +62,7 @@ export function sanitizeExamQuestions(rawQuestions: QuizQuestion[]): QuizQuestio
     cleaned.push({
       id: idBase,
       question: questionText,
-      options: [opt0, opt1, opt2, opt3],
+      options,
       correctIndex,
       explanation: String(q.explanation ?? '').trim().slice(0, 600),
     });
@@ -56,7 +79,8 @@ export function resolveEffectiveQuiz(
   const bank = sanitizeExamQuestions(
     Array.isArray(override.questions) && override.questions.length > 0
       ? override.questions
-      : baseQuiz.questions
+      : baseQuiz.questions,
+    baseQuiz.difficulty
   );
   const effectiveBank = bank.length > 0 ? bank : baseQuiz.questions;
 
@@ -114,6 +138,14 @@ export function resolveCourseWithConfigs(
       final: resolveEffectiveQuiz(
         course.quizzes.final,
         examConfigs[getExamConfigId(course.id, 'final')]
+      ),
+      tf_small: resolveEffectiveQuiz(
+        course.quizzes.tf_small,
+        examConfigs[getExamConfigId(course.id, 'tf_small')]
+      ),
+      tf_large: resolveEffectiveQuiz(
+        course.quizzes.tf_large,
+        examConfigs[getExamConfigId(course.id, 'tf_large')]
       ),
     },
   };

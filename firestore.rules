@@ -83,7 +83,7 @@ service cloud.firestore {
       && data.department in ['mis', 'admin']
       && data.subjectId in ['law', 'economics', 'accounting', 'management', 'english1']
       && data.quizTitle is string && data.quizTitle.size() >= 2 && data.quizTitle.size() <= 150
-      && data.difficulty in ['easy', 'medium', 'hard', 'final']
+      && data.difficulty in ['easy', 'medium', 'hard', 'final', 'tf_small', 'tf_large']
       && data.score is int && data.score >= 0 && data.score <= 100
       && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100
       && data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= data.totalQuestions
@@ -198,7 +198,7 @@ service cloud.firestore {
       ])
       && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
       && data.subjectId in ['law', 'economics', 'accounting', 'management', 'english1']
-      && data.difficulty in ['easy', 'medium', 'hard', 'final']
+      && data.difficulty in ['easy', 'medium', 'hard', 'final', 'tf_small', 'tf_large']
       && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
       && data.subtitle is string && data.subtitle.size() <= 300
       && data.timeLimitMinutes is int && data.timeLimitMinutes >= 1 && data.timeLimitMinutes <= 240
@@ -239,6 +239,64 @@ service cloud.firestore {
       && data.repliedByUid is string && data.repliedByUid.size() <= 128
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ActiveSession
+    function isValidActiveSession(data) {
+      return data.keys().hasAll([
+        'id', 'studentUid', 'studentName', 'department',
+        'deviceLabel', 'currentPage', 'activeBucket', 'lastSeenMs', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'studentUid', 'studentName', 'department',
+        'deviceLabel', 'currentPage', 'activeBucket', 'lastSeenMs', 'updatedAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.studentUid is string && data.studentUid.size() > 0 && data.studentUid.size() <= 128 && data.studentUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100
+      && data.department in ['mis', 'admin']
+      && data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 60
+      && data.currentPage is string && data.currentPage.size() >= 1 && data.currentPage.size() <= 40
+      && data.activeBucket == 'online'
+      && data.lastSeenMs is int && data.lastSeenMs >= 0
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatMessage
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+        'id', 'channel', 'senderUid', 'senderName', 'senderDepartment',
+        'text', 'replyToId', 'replyToName', 'replyToPreview', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'channel', 'senderUid', 'senderName', 'senderDepartment',
+        'text', 'replyToId', 'replyToName', 'replyToPreview', 'createdAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.channel in ['general', 'mis', 'admin', 'law', 'economics', 'accounting', 'management', 'english1']
+      && data.senderUid is string && data.senderUid.size() > 0 && data.senderUid.size() <= 128 && data.senderUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100
+      && data.senderDepartment in ['mis', 'admin']
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+      && data.replyToId is string && data.replyToId.size() <= 128
+      && data.replyToName is string && data.replyToName.size() <= 100
+      && data.replyToPreview is string && data.replyToPreview.size() <= 150
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: ChatSetting
+    function isValidChatSetting(data) {
+      return data.keys().hasAll(['locked', 'lockedMessage', 'updatedByUid', 'updatedAt'])
+      && data.keys().hasOnly(['locked', 'lockedMessage', 'updatedByUid', 'updatedAt'])
+      && data.locked is bool
+      && data.lockedMessage is string && data.lockedMessage.size() <= 300
+      && data.updatedByUid is string && data.updatedByUid.size() > 0 && data.updatedByUid.size() <= 128 && data.updatedByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.updatedAt is timestamp;
+    }
+
+    function isChatLocked() {
+      return exists(/databases/$(database)/documents/chatSettings/global)
+        && get(/databases/$(database)/documents/chatSettings/global).data.locked == true;
     }
 
     match /students/{uid} {
@@ -457,6 +515,57 @@ service cloud.firestore {
           'adminReply', 'repliedByName', 'repliedByUid', 'status', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    match /activeSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (isAdmin() || resource.data.studentUid == request.auth.uid);
+      allow list: if isAdmin() && resource.data.activeBucket == 'online';
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidActiveSession(incoming())
+        && incoming().id == sessionId
+        && incoming().studentUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidActiveSession(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().studentUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidId(sessionId) && (isAdmin() || resource.data.studentUid == request.auth.uid);
+    }
+
+    match /chatMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId);
+      allow list: if isSignedIn() && resource.data.channel in ['general', 'mis', 'admin', 'law', 'economics', 'accounting', 'management', 'english1'];
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && incoming().id == messageId
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/students/$(request.auth.uid))
+        && (isAdmin() || !isChatLocked());
+      allow update: if false;
+      allow delete: if isValidId(messageId) && (isAdmin() || (isSignedIn() && resource.data.senderUid == request.auth.uid));
+    }
+
+    match /chatSettings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && isValidChatSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && isValidChatSetting(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'lockedMessage', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
     }
   }
 }

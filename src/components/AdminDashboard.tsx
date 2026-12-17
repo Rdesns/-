@@ -18,6 +18,7 @@ import {
   BarChart3,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   ExternalLink,
   FileText,
   Film,
@@ -29,6 +30,8 @@ import {
   LogOut,
   Megaphone,
   MessageCircle,
+  MessageSquare,
+  MonitorSmartphone,
   Play,
   Plus,
   Search,
@@ -38,6 +41,7 @@ import {
   Upload,
   Users,
   Video,
+  Wifi,
 } from 'lucide-react';
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
 import {
@@ -50,8 +54,10 @@ import {
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { formatArabicDateTime, timestampToMs } from '../lib/formatters';
 import { resolveImageDisplayUrl } from '../lib/mediaUrls';
 import {
+  ActiveSessionRecord,
   DepartmentId,
   ExamConfigRecord,
   QuizDifficulty,
@@ -65,6 +71,7 @@ import {
   VideoLecture,
   VideoServerType,
 } from '../types';
+import { AdminChatModerationTab } from './AdminChatModerationTab';
 import { AdminSupportTab } from './AdminSupportTab';
 import { ExamManagerTab } from './ExamManagerTab';
 
@@ -117,6 +124,8 @@ interface AdminDashboardProps {
   videos: VideoLecture[];
   materials: StudyMaterial[];
   examConfigs?: Record<string, ExamConfigRecord>;
+  chatLocked?: boolean;
+  chatLockedMessage?: string;
   initialTab?:
     | 'students'
     | 'grades'
@@ -124,6 +133,7 @@ interface AdminDashboardProps {
     | 'materials'
     | 'exams'
     | 'support'
+    | 'chat'
     | 'admins'
     | 'announcement';
   initialMaterialSubject?: SubjectId;
@@ -138,6 +148,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   videos,
   materials,
   examConfigs = {},
+  chatLocked = false,
+  chatLockedMessage = '',
   initialTab = 'students',
   initialMaterialSubject = 'law',
   onVideosChanged,
@@ -171,11 +183,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'materials'
     | 'exams'
     | 'support'
+    | 'chat'
     | 'admins'
     | 'announcement'
   >(initialTab);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
+  const [activeSessions, setActiveSessions] = useState<ActiveSessionRecord[]>([]);
+  const [showOnlineDevicesPanel, setShowOnlineDevicesPanel] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
   const [loadingSupportMessages, setLoadingSupportMessages] = useState(false);
   const [supportMessagesError, setSupportMessagesError] = useState('');
@@ -910,6 +926,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     return unsubSupport;
   }, [checkingAdmin, isFirebaseAdminEmail, adminUnlocked, supportRetryTick]);
+
+  useEffect(() => {
+    if (checkingAdmin || !isFirebaseAdminEmail || !adminUnlocked) {
+      setActiveSessions([]);
+      return;
+    }
+
+    setNowMs(Date.now());
+    const tickTimer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+
+    const sessionsQuery = query(
+      collection(db, 'activeSessions'),
+      where('activeBucket', '==', 'online'),
+      limit(200)
+    );
+
+    const unsubSessions = onSnapshot(
+      sessionsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as ActiveSessionRecord);
+        setActiveSessions(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'activeSessions');
+      }
+    );
+
+    return () => {
+      window.clearInterval(tickTimer);
+      unsubSessions();
+    };
+  }, [checkingAdmin, isFirebaseAdminEmail, adminUnlocked]);
 
   const trySyncServerToken = async (passcode: string) => {
     if (apiAvailable !== true) return;
@@ -1803,6 +1853,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const openSupportCount = supportMessages.filter((m) => m.status === 'open').length;
 
+  const onlineSessions = activeSessions
+    .filter((s) => {
+      const ms = timestampToMs(s.updatedAt) || s.lastSeenMs;
+      return ms > 0 && nowMs - ms <= 120_000;
+    })
+    .sort(
+      (a, b) =>
+        (timestampToMs(b.updatedAt) || b.lastSeenMs) -
+        (timestampToMs(a.updatedAt) || a.lastSeenMs)
+    );
+  const uniqueOnlineStudents = new Set(onlineSessions.map((s) => s.studentUid)).size;
+
+  const formatSessionRecency = (session: ActiveSessionRecord): string => {
+    const ms = timestampToMs(session.updatedAt) || session.lastSeenMs;
+    const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+    if (diffSec < 15) return 'نشط الآن';
+    if (diffSec < 60) return `منذ ${diffSec} ثانية`;
+    return 'منذ دقيقة';
+  };
+
   return (
     <div className="space-y-5 sm:space-y-6 min-w-0 max-w-full">
       {/* Admin Top Header */}
@@ -1837,6 +1907,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           >
             <Headphones className="h-4 w-4" />
             رسائل الدعم {openSupportCount > 0 ? `(${openSupportCount})` : ''}
+          </button>
+          <button
+            onClick={() => setActiveTab('chat')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap ${
+              chatLocked
+                ? 'bg-red-600 hover:bg-red-700'
+                : 'bg-[#00a884] hover:bg-[#008f72]'
+            }`}
+          >
+            <MessageSquare className="h-4 w-4" />
+            إدارة المحادثة {chatLocked ? '(مقفولة)' : ''}
           </button>
           <button
             onClick={() => setActiveTab('admins')}
@@ -1897,7 +1978,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              الأجهزة المتصلة الآن
+            </p>
+            <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          </div>
+          <div className="mt-2">
+            <p className="font-mono-num text-2xl font-extrabold text-emerald-700 dark:text-emerald-300">
+              {onlineSessions.length}
+            </p>
+            <div className="mt-1 flex items-center justify-between gap-1 text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
+              <span>{uniqueOnlineStudents} طالب نشط</span>
+              <button
+                type="button"
+                onClick={() => setShowOnlineDevicesPanel((prev) => !prev)}
+                className="font-bold underline hover:text-emerald-950 dark:hover:text-white whitespace-nowrap"
+              >
+                {showOnlineDevicesPanel ? 'إخفاء' : 'التفاصيل'}
+              </button>
+            </div>
+          </div>
+        </div>
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">إجمالي الطلاب</p>
           <p className="mt-2 font-mono-num text-2xl font-extrabold text-slate-900 dark:text-white">
@@ -1922,13 +2026,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {allResults.length}
           </p>
         </div>
-        <div className="col-span-2 lg:col-span-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
           <p className="text-xs text-slate-500 dark:text-slate-400">متوسط الدرجات · فيديوهات</p>
           <p className="mt-2 font-mono-num text-2xl font-extrabold text-amber-600 dark:text-amber-400">
             {avgAllPercent}% · {videos.length}
           </p>
         </div>
       </div>
+
+      {/* Expandable Live Connected Devices Panel */}
+      {showOnlineDevicesPanel && (
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <MonitorSmartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                الأجهزة المتصلة بالمنصة حالياً ({onlineSessions.length})
+              </h2>
+            </div>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              تحديث تلقائي مباشر للجلسات النشطة خلال آخر دقيقتين
+            </span>
+          </div>
+
+          {onlineSessions.length === 0 ? (
+            <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              لا توجد أجهزة أخرى متصلة الآن.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 px-3 font-semibold">الطالب</th>
+                    <th className="py-2.5 px-3 font-semibold">الشعبة</th>
+                    <th className="py-2.5 px-3 font-semibold">نوع الجهاز</th>
+                    <th className="py-2.5 px-3 font-semibold">الصفحة الحالية</th>
+                    <th className="py-2.5 px-3 font-semibold">آخر نشاط</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {onlineSessions.map((sess) => (
+                    <tr key={sess.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+                        {sess.studentName}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                        {sess.department === 'mis' ? 'نظم معلومات' : 'علوم إدارية'}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-700 dark:text-slate-200">
+                        {sess.deviceLabel}
+                      </td>
+                      <td className="py-2.5 px-3 text-[#0F2A5F] dark:text-blue-400 font-semibold">
+                        {sess.currentPage}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-num text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                        {formatSessionRecency(sess)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Navigation Tabs */}
       <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 w-full md:w-fit overflow-x-auto no-scrollbar max-w-full">
@@ -2005,6 +2167,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         >
           <Headphones className="h-4 w-4" />
           رسائل الدعم ({openSupportCount > 0 ? `${openSupportCount} جديد` : supportMessages.length})
+        </button>
+
+        <button
+          onClick={() => setActiveTab('chat')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
+            activeTab === 'chat'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          <MessageSquare className="h-4 w-4" />
+          إدارة المحادثة {chatLocked ? '(مقفولة)' : ''}
         </button>
 
         <button
@@ -2227,6 +2401,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <option value="medium">متوسط</option>
                 <option value="hard">صعب</option>
                 <option value="final">امتحان الفاينل</option>
+                <option value="tf_small">صح وغلط صغير (10 أسئلة)</option>
+                <option value="tf_large">صح وغلط كبير (20 سؤالاً)</option>
               </select>
 
               {selectedStudentUid && (
@@ -2260,6 +2436,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <th className="py-3 px-3 font-semibold">نوع الاختبار</th>
                     <th className="py-3 px-3 font-semibold">الدرجة</th>
                     <th className="py-3 px-3 font-semibold">النسبة</th>
+                    <th className="py-3 px-3 font-semibold">وقت التسليم</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -2291,6 +2468,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }
                         >
                           {res.percentage}%
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          {formatArabicDateTime(res.createdAt)}
                         </span>
                       </td>
                     </tr>
@@ -3358,6 +3541,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           loadingMessages={loadingSupportMessages}
           messagesError={supportMessagesError}
           onRetryLoad={() => setSupportRetryTick((t) => t + 1)}
+        />
+      )}
+
+      {/* TAB 9: STUDENT CHAT MODERATION & LOCK */}
+      {activeTab === 'chat' && (
+        <AdminChatModerationTab
+          firebaseUid={firebaseUser.uid}
+          chatLocked={chatLocked}
+          chatLockedMessage={chatLockedMessage}
         />
       )}
     </div>

@@ -6,10 +6,12 @@ const DISPLAY_PHONE = '01070445037';
 
 interface WhatsAppSupportButtonProps {
   onOpenSupportPage?: () => void;
+  hideSupportShortcut?: boolean;
 }
 
 export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
   onOpenSupportPage,
+  hideSupportShortcut = false,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -19,9 +21,9 @@ export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
   const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${defaultMessage}`;
 
   return (
-    <div className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-40">
+    <div className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-40 flex flex-col items-start gap-2">
       {open && (
-        <div className="mb-3 w-72 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xl">
+        <div className="mb-1 w-72 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xl">
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <p className="text-sm font-bold text-slate-900 dark:text-white">
@@ -77,9 +79,25 @@ export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
         </div>
       )}
 
+      {onOpenSupportPage && !hideSupportShortcut && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            onOpenSupportPage();
+          }}
+          className="flex h-10 items-center gap-2 rounded-full bg-[#0F2A5F] px-4 text-white shadow-lg shadow-slate-900/20 hover:bg-[#173B82] active:scale-95 transition-all"
+          aria-label="تواصل مع الدعم"
+        >
+          <Headphones className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-bold whitespace-nowrap">تواصل مع الدعم</span>
+        </button>
+      )}
+
       <button
+        type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-12 items-center gap-2 rounded-full bg-emerald-600 px-4 text-white shadow-lg shadow-emerald-900/20 hover:bg-emerald-700 active:scale-95 transition-all"
+        className="flex h-11 items-center gap-2 rounded-full bg-emerald-600 px-4 text-white shadow-lg shadow-emerald-900/20 hover:bg-emerald-700 active:scale-95 transition-all"
         aria-label="الدعم الفني عبر واتساب"
       >
         <MessageCircle className="h-5 w-5 shrink-0" />

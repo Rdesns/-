@@ -32,4 +32,6 @@ export const DIFFICULTY_LABELS = {
   medium: 'المستوى المتوسط',
   hard: 'المستوى الصعب',
   final: 'امتحان الفاينل الشامل',
+  tf_small: 'كويز صح وغلط صغير (10 أسئلة)',
+  tf_large: 'كويز صح وغلط كبير (20 سؤالاً)',
 } as const;
