@@ -15,6 +15,7 @@ import {
 import {
   AlertTriangle,
   CheckCircle2,
+  Eye,
   Lock,
   MessageSquare,
   Search,
@@ -30,7 +31,7 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { formatArabicDateTime, timestampToMs } from '../lib/formatters';
-import { ChatChannel, ChatMessageRecord } from '../types';
+import { ChatChannel, ChatMessageRecord, ChatReadStateRecord } from '../types';
 
 interface AdminChatModerationTabProps {
   firebaseUid: string;
@@ -79,6 +80,9 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingBulk, setClearingBulk] = useState(false);
   const [bulkSuccess, setBulkSuccess] = useState('');
+  const [readStatesByChannel, setReadStatesByChannel] = useState<
+    Record<string, Record<string, number>>
+  >({});
 
   useEffect(() => {
     setLockNoticeInput(chatLockedMessage);
@@ -119,6 +123,34 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
       }
     );
 
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const rq = query(
+      collection(db, 'chatReadStates'),
+      where('channel', 'in', ALL_CHANNELS),
+      limit(500)
+    );
+    const unsub = onSnapshot(
+      rq,
+      (snap) => {
+        const next: Record<string, Record<string, number>> = {};
+        snap.docs.forEach((d) => {
+          const rec = d.data() as ChatReadStateRecord;
+          if (!rec.channel || !rec.viewerUid || typeof rec.lastReadMs !== 'number') return;
+          if (!next[rec.channel]) next[rec.channel] = {};
+          next[rec.channel][rec.viewerUid] = Math.max(
+            next[rec.channel][rec.viewerUid] || 0,
+            rec.lastReadMs
+          );
+        });
+        setReadStatesByChannel(next);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'chatReadStates');
+      }
+    );
     return unsub;
   }, []);
 
@@ -205,6 +237,33 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
         totalDeleted += snap.size;
 
         if (snap.size < 200) break;
+      }
+
+      // Clean up read states for cleared room(s) so view watermarks stay consistent
+      while (true) {
+        const readTargetQuery =
+          channelFilter === 'all'
+            ? query(
+                collection(db, 'chatReadStates'),
+                where('channel', 'in', ALL_CHANNELS),
+                limit(200)
+              )
+            : query(
+                collection(db, 'chatReadStates'),
+                where('channel', '==', channelFilter),
+                limit(200)
+              );
+
+        const readSnap = await getDocs(readTargetQuery);
+        if (readSnap.empty) break;
+
+        const readBatch = writeBatch(db);
+        readSnap.docs.forEach((d) => {
+          readBatch.delete(d.ref);
+        });
+        await readBatch.commit();
+
+        if (readSnap.size < 200) break;
       }
 
       setConfirmClearAll(false);
@@ -431,7 +490,19 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            {filteredMessages.map((msg) => (
+            {filteredMessages.map((msg) => {
+              const msgMs = Math.trunc(timestampToMs(msg.createdAt));
+              const channelReaders = readStatesByChannel[msg.channel] || {};
+              let viewCount = 0;
+              if (msgMs > 0) {
+                for (const [viewerUid, lastReadMs] of Object.entries(channelReaders)) {
+                  if (viewerUid !== msg.senderUid && lastReadMs >= msgMs) {
+                    viewCount += 1;
+                  }
+                }
+              }
+
+              return (
               <div
                 key={msg.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:bg-slate-50 dark:hover:bg-slate-800/40"
@@ -443,6 +514,10 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
                     </span>
                     <span className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-[#0F2A5F] dark:text-blue-400">
                       {CHANNEL_LABELS[msg.channel] || msg.channel}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 font-mono-num text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <Eye className="h-3 w-3" />
+                      {viewCount} مشاهدة
                     </span>
                     <span className="font-mono-num text-[11px] text-slate-400">
                       {formatArabicDateTime(msg.createdAt)}
@@ -470,7 +545,8 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
                   {deletingId === msg.id ? 'جاري الحذف...' : 'حذف الرسالة'}
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

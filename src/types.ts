@@ -188,3 +188,11 @@ export interface ChatSettingsRecord {
   updatedByUid?: string;
   updatedAt?: unknown;
 }
+
+export interface ChatReadStateRecord {
+  id: string;
+  channel: ChatChannel;
+  viewerUid: string;
+  lastReadMs: number;
+  updatedAt?: unknown;
+}

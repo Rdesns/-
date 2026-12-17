@@ -710,6 +710,37 @@
         }
       },
       "required": ["locked", "lockedMessage", "updatedByUid", "updatedAt"]
+    },
+    "ChatReadState": {
+      "title": "ChatReadState",
+      "description": "Per-user per-channel latest read message timestamp for live message view counts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["general", "mis", "admin", "law", "economics", "accounting", "management", "english1"]
+        },
+        "viewerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastReadMs": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "channel", "viewerUid", "lastReadMs", "updatedAt"]
     }
   },
   "firestore": {
@@ -764,6 +795,10 @@
     "/chatSettings/{settingId}": {
       "schema": { "$ref": "#/entities/ChatSetting" },
       "description": "Admin-controlled chat lock and status configuration."
+    },
+    "/chatReadStates/{stateId}": {
+      "schema": { "$ref": "#/entities/ChatReadState" },
+      "description": "Per-user read watermark per chat channel used to compute message view counts."
     }
   }
 }

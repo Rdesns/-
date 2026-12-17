@@ -15,6 +15,7 @@ import {
   BookOpen,
   CheckCheck,
   CornerUpLeft,
+  Eye,
   Lock,
   MessageCircle,
   Send,
@@ -32,7 +33,12 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { formatArabicTimeOnly, timestampToMs } from '../lib/formatters';
-import { ChatChannel, ChatMessageRecord, StudentProfile } from '../types';
+import {
+  ChatChannel,
+  ChatMessageRecord,
+  ChatReadStateRecord,
+  StudentProfile,
+} from '../types';
 
 interface StudentChatPageProps {
   student: StudentProfile;
@@ -125,6 +131,11 @@ function formatDayDivider(ts: unknown): string {
   }
 }
 
+function formatArabicViews(count: number): string {
+  if (count >= 2 && count <= 10) return `${count} مشاهدات`;
+  return `${count} مشاهدة`;
+}
+
 export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   student,
   isAdminUser,
@@ -143,11 +154,16 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [readStatesByUid, setReadStatesByUid] = useState<Record<string, number>>({});
+  const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const localSyncedReadRef = useRef<Record<string, number>>({});
 
   const currentChannel =
     CHANNELS.find((ch) => ch.id === activeChannel) || CHANNELS[0];
@@ -192,6 +208,86 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
 
     return unsub;
   }, [activeChannel]);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('focus', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('focus', syncVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
+    setReadStatesByUid({});
+    const readQuery = query(
+      collection(db, 'chatReadStates'),
+      where('channel', '==', activeChannel),
+      limit(500)
+    );
+
+    const unsub = onSnapshot(
+      readQuery,
+      (snap) => {
+        const nextMap: Record<string, number> = {};
+        snap.docs.forEach((d) => {
+          const rec = d.data() as ChatReadStateRecord;
+          if (rec.viewerUid && typeof rec.lastReadMs === 'number') {
+            nextMap[rec.viewerUid] = Math.max(nextMap[rec.viewerUid] || 0, rec.lastReadMs);
+          }
+        });
+        setReadStatesByUid(nextMap);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, `chatReadStates/${activeChannel}`);
+      }
+    );
+
+    return unsub;
+  }, [activeChannel]);
+
+  useEffect(() => {
+    if (loading || !isTabVisible || messages.length === 0) return;
+
+    let latestMsgMs = 0;
+    for (const m of messages) {
+      const ms = Math.trunc(timestampToMs(m.createdAt));
+      if (ms > latestMsgMs) latestMsgMs = ms;
+    }
+    if (latestMsgMs <= 0) return;
+
+    const stateId = `${activeChannel}_${student.uid}`;
+    if (stateId.length > 128) return;
+
+    const knownServerReadMs = readStatesByUid[student.uid] || 0;
+    const knownLocalReadMs = localSyncedReadRef.current[activeChannel] || 0;
+    const baseline = Math.max(knownServerReadMs, knownLocalReadMs);
+    if (latestMsgMs <= baseline) return;
+
+    const timer = window.setTimeout(() => {
+      localSyncedReadRef.current[activeChannel] = Math.max(
+        localSyncedReadRef.current[activeChannel] || 0,
+        latestMsgMs
+      );
+      void setDoc(doc(db, 'chatReadStates', stateId), {
+        id: stateId,
+        channel: activeChannel,
+        viewerUid: student.uid,
+        lastReadMs: latestMsgMs,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => {
+        if ((localSyncedReadRef.current[activeChannel] || 0) === latestMsgMs) {
+          localSyncedReadRef.current[activeChannel] = knownServerReadMs;
+        }
+        logFirestoreError(err, OperationType.WRITE, `chatReadStates/${stateId}`);
+      });
+    }, 550);
+
+    return () => window.clearTimeout(timer);
+  }, [loading, isTabVisible, messages, activeChannel, student.uid, readStatesByUid]);
 
   useEffect(() => {
     if (!loading && messages.length > 0) {
@@ -308,6 +404,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   };
 
   const uniqueParticipants = new Set(messages.map((m) => m.senderUid)).size;
+  const readEntries = Object.entries(readStatesByUid);
 
   return (
     <div className="min-w-0 max-w-full">
@@ -473,6 +570,15 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                 const showDayDivider = idx === 0 || currentDayKey !== prevDayKey;
                 const isHighlighted = highlightedMsgId === m.id;
                 const senderColor = getSenderNameColor(m.senderUid);
+                const msgMs = Math.trunc(timestampToMs(m.createdAt));
+                let viewCount = 0;
+                if (msgMs > 0) {
+                  for (const [viewerUid, lastReadMs] of readEntries) {
+                    if (viewerUid !== m.senderUid && lastReadMs >= msgMs) {
+                      viewCount += 1;
+                    }
+                  }
+                }
 
                 return (
                   <React.Fragment key={m.id}>
@@ -576,12 +682,27 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                             )}
                           </div>
 
-                          <span className="inline-flex items-center gap-1 font-mono-num text-[10px] text-slate-500 dark:text-slate-300/80 shrink-0">
-                            {timeStr}
-                            {isMine && (
-                              <CheckCheck className="h-3.5 w-3.5 text-[#53bdeb]" />
-                            )}
-                          </span>
+                          <div className="flex items-center gap-2.5 shrink-0 font-mono-num text-[10px] text-slate-500 dark:text-slate-300/85">
+                            <span
+                              className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-200"
+                              title={`عدد المشاهدات: ${viewCount}`}
+                            >
+                              <Eye className="h-3 w-3 text-[#008069] dark:text-emerald-300" />
+                              <span>{formatArabicViews(viewCount)}</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              {timeStr}
+                              {isMine && (
+                                <CheckCheck
+                                  className={`h-3.5 w-3.5 ${
+                                    viewCount > 0
+                                      ? 'text-[#53bdeb]'
+                                      : 'text-slate-400 dark:text-slate-400'
+                                  }`}
+                                />
+                              )}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
