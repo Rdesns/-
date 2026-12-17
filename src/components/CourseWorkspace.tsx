@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
@@ -30,6 +31,7 @@ import {
   SubjectId,
   VideoLecture,
 } from '../types';
+import { CertificateData, CertificateModal } from './CertificateCard';
 import { QuizRunner } from './QuizRunner';
 
 interface CourseWorkspaceProps {
@@ -62,6 +64,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const [activeQuizDifficulty, setActiveQuizDifficulty] = useState<QuizDifficulty | null>(null);
   const [previewImage, setPreviewImage] = useState<StudyMaterial | null>(null);
   const [previewPdf, setPreviewPdf] = useState<StudyMaterial | null>(null);
+  const [selectedCertificate, setSelectedCertificate] = useState<CertificateData | null>(null);
 
   const courseVideos = videos.filter(
     (v) =>
@@ -552,7 +555,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                   </p>
                 </div>
 
-                <div className="mt-6 pt-4 border-t border-current/10 flex items-center justify-between gap-3">
+                <div className="mt-6 pt-4 border-t border-current/10 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs">
                     {best ? (
                       <span className={`font-mono-num font-bold ${isFinal ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`}>
@@ -565,17 +568,46 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     )}
                   </div>
 
-                  <button
-                    onClick={() => setActiveQuizDifficulty(diff)}
-                    className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
-                      isFinal
-                        ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                        : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
-                    }`}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {best && best.percentage === 100 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCertificate({
+                            id: best.id,
+                            studentName: student.fullName.trim() || best.studentName || 'طالب',
+                            department: student.department,
+                            courseName: course.name,
+                            quizTitle: best.quizTitle || qBank.title,
+                            difficulty: diff,
+                            correctAnswers: best.correctAnswers,
+                            totalQuestions: best.totalQuestions,
+                            createdAt: best.createdAt,
+                          })
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                          isFinal
+                            ? 'bg-white/15 text-amber-200 hover:bg-white/25 border border-amber-300/40'
+                            : 'border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                        }`}
+                      >
+                        <Award className="h-4 w-4" />
+                        شهادة التقدير
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => setActiveQuizDifficulty(diff)}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                        isFinal
+                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                          : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -672,6 +704,13 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Earned Appreciation Certificate Modal */}
+      {selectedCertificate && (
+        <CertificateModal
+          certificate={selectedCertificate}
+          onClose={() => setSelectedCertificate(null)}
+        />
       )}
     </div>
   );

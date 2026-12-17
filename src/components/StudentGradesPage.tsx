@@ -10,6 +10,7 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { DepartmentId, QuizResultRecord, StudentProfile, SubjectId } from '../types';
+import { CertificateData, CertificateModal } from './CertificateCard';
 
 interface StudentGradesPageProps {
   student: StudentProfile;
@@ -32,6 +33,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [selectedCertificate, setSelectedCertificate] = useState<CertificateData | null>(null);
 
   useEffect(() => {
     setFullName(student.fullName);
@@ -46,6 +48,23 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
       : 0;
 
   const finalExamsTaken = results.filter((r) => r.difficulty === 'final').length;
+  const perfectResults = results.filter(
+    (r) => r.percentage === 100 || (r.totalQuestions > 0 && r.correctAnswers === r.totalQuestions)
+  );
+
+  const openCertificateForRecord = (r: QuizResultRecord) => {
+    setSelectedCertificate({
+      id: r.id,
+      studentName: student.fullName.trim() || r.studentName || 'طالب',
+      department: student.department,
+      courseName: COURSE_MAP[r.subjectId]?.name || r.subjectId,
+      quizTitle: r.quizTitle || DIFFICULTY_LABELS[r.difficulty],
+      difficulty: r.difficulty,
+      correctAnswers: r.correctAnswers,
+      totalQuestions: r.totalQuestions,
+      createdAt: r.createdAt,
+    });
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,6 +271,57 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
         </div>
       </div>
 
+      {/* Earned Appreciation Certificates Showcase */}
+      <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Award className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              شهادات التقدير الحاصل عليها ({perfectResults.length})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              تحصل تلقائياً على شهادة تقدير باسمك عند تقفيل أي امتحان بنسبة 100%
+            </p>
+          </div>
+        </div>
+
+        {perfectResults.length === 0 ? (
+          <p className="py-4 text-xs text-slate-600 dark:text-slate-300">
+            لم تحصل على شهادة تقدير بعد — قفّل أي كويز أو امتحان بنسبة 100% وستظهر شهادتك هنا فوراً للعرض والتحميل.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {perfectResults.map((r) => (
+              <div
+                key={`cert_${r.id}`}
+                className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                    شهادة تفوق · 100% ({r.correctAnswers}/{r.totalQuestions})
+                  </p>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    {COURSE_MAP[r.subjectId]?.name || r.subjectId}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {r.quizTitle || DIFFICULTY_LABELS[r.difficulty]}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openCertificateForRecord(r)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F2A5F] px-3.5 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap"
+                >
+                  <Award className="h-4 w-4 text-amber-300" />
+                  عرض وتحميل الشهادة
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Results History Table */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
         <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4">
@@ -285,43 +355,70 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
                   <th className="py-3 px-3 font-semibold">الدرجة</th>
                   <th className="py-3 px-3 font-semibold">النسبة</th>
                   <th className="py-3 px-3 font-semibold">الزمن المستغرق</th>
+                  <th className="py-3 px-3 font-semibold">الشهادة</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {results.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-3.5 px-3 font-bold text-slate-900 dark:text-white">
-                      {COURSE_MAP[r.subjectId]?.name || r.subjectId}
-                    </td>
-                    <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                      {DIFFICULTY_LABELS[r.difficulty]}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
-                      {r.correctAnswers} / {r.totalQuestions}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono-num font-bold">
-                      <span
-                        className={
-                          r.percentage >= 75
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : r.percentage >= 50
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-red-600 dark:text-red-400'
-                        }
-                      >
-                        {r.percentage}%
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
-                      {Math.floor(r.durationSeconds / 60)} د {r.durationSeconds % 60} ث
-                    </td>
-                  </tr>
-                ))}
+                {results.map((r) => {
+                  const isPerfect =
+                    r.percentage === 100 ||
+                    (r.totalQuestions > 0 && r.correctAnswers === r.totalQuestions);
+                  return (
+                    <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3.5 px-3 font-bold text-slate-900 dark:text-white">
+                        {COURSE_MAP[r.subjectId]?.name || r.subjectId}
+                      </td>
+                      <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
+                        {DIFFICULTY_LABELS[r.difficulty]}
+                      </td>
+                      <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
+                        {r.correctAnswers} / {r.totalQuestions}
+                      </td>
+                      <td className="py-3.5 px-3 font-mono-num font-bold">
+                        <span
+                          className={
+                            r.percentage >= 75
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : r.percentage >= 50
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }
+                        >
+                          {r.percentage}%
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                        {Math.floor(r.durationSeconds / 60)} د {r.durationSeconds % 60} ث
+                      </td>
+                      <td className="py-3.5 px-3">
+                        {isPerfect ? (
+                          <button
+                            type="button"
+                            onClick={() => openCertificateForRecord(r)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-2.5 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 whitespace-nowrap"
+                          >
+                            <Award className="h-3.5 w-3.5" />
+                            عرض الشهادة
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {selectedCertificate && (
+        <CertificateModal
+          certificate={selectedCertificate}
+          onClose={() => setSelectedCertificate(null)}
+        />
+      )}
     </div>
   );
 };

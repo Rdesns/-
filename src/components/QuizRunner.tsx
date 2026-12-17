@@ -5,7 +5,6 @@ import {
   Award,
   CheckCircle2,
   Clock,
-  HelpCircle,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
@@ -17,6 +16,7 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { QuizLevelBank, QuizResultRecord, StudentProfile, SubjectCourse } from '../types';
+import { CertificateCard } from './CertificateCard';
 
 interface QuizRunnerProps {
   course: SubjectCourse;
@@ -40,6 +40,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [saveError, setSaveError] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(quiz.timeLimitMinutes * 60);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [savedResultId, setSavedResultId] = useState<string>('');
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
 
   const questions = quiz.questions;
   const safeCurrentIndex = Math.min(currentIndex, Math.max(0, questions.length - 1));
@@ -101,8 +103,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSaveError('');
 
     const { correct, total, percentage } = computeStats();
-    const safeDuration = Math.min(14400, Math.max(0, Math.round(elapsedSeconds)));
+    const safeDuration = Math.min(14400, Math.round(Math.max(0, elapsedSeconds)));
     const resultId = `qr_${student.uid}_${course.id}_${quiz.difficulty}_${Date.now()}`;
+    setSavedResultId(resultId);
     const path = `quizResults/${resultId}`;
 
     try {
@@ -145,6 +148,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSubmitted(false);
     setSecondsLeft(quiz.timeLimitMinutes * 60);
     setElapsedSeconds(0);
+    setSavedResultId('');
+    setReviewFilter('all');
     setSaveError('');
   };
 
@@ -153,8 +158,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   }
 
   const { correct, total, percentage } = computeStats();
-  const isPracticeMode = quiz.difficulty !== 'final';
-  const hasAnsweredCurrent = answers[currentQ.id] !== undefined;
 
   if (submitted) {
     const gradeLabel =
@@ -228,71 +231,173 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
         </div>
 
+        {/* Appreciation Certificate on 100% Perfect Score */}
+        {total > 0 && correct === total && (
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm">
+            <CertificateCard
+              certificate={{
+                id: savedResultId || undefined,
+                studentName: student.fullName.trim() || 'طالب',
+                department: student.department,
+                courseName: course.name,
+                quizTitle: quiz.title,
+                difficulty: quiz.difficulty,
+                correctAnswers: correct,
+                totalQuestions: total,
+                createdAt: new Date(),
+              }}
+            />
+          </div>
+        )}
+
         {/* Full Answer Review */}
-        <div className="space-y-4">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            مراجعة الإجابات والتفسير العلمي ({total} سؤالاً)
-          </h3>
-          {questions.map((q, idx) => {
-            const chosen = answers[q.id];
-            const isCorrect = chosen === q.correctIndex;
-            return (
-              <div
-                key={q.id}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="text-sm font-bold text-slate-900 dark:text-white leading-relaxed">
-                    <span className="font-mono-num text-slate-400 ml-2">{idx + 1}.</span>
-                    {q.question}
+        {(() => {
+          const wrongCount = total - correct;
+          const reviewItems = questions
+            .map((q, idx) => ({ q, idx, chosen: answers[q.id] }))
+            .filter(({ q, chosen }) => {
+              const isCorrect = chosen === q.correctIndex;
+              if (reviewFilter === 'wrong') return !isCorrect;
+              if (reviewFilter === 'correct') return isCorrect;
+              return true;
+            });
+
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                    مراجعة الإجابات والتفسير العلمي ({total} سؤالاً)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {wrongCount > 0
+                      ? `لديك ${wrongCount} ${wrongCount === 1 ? 'خطأ' : 'أخطاء'} — راجع الإجابة الصحيحة والتفسير أسفل كل سؤال`
+                      : 'أجبت على جميع الأسئلة بشكل صحيح بالكامل'}
                   </p>
-                  <span
-                    className={`inline-flex items-center gap-1 text-xs font-bold shrink-0 ${
-                      isCorrect
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
+                </div>
+
+                <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setReviewFilter('all')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                      reviewFilter === 'all'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
-                    {isCorrect ? (
-                      <>
-                        <CheckCircle2 className="h-4 w-4" />
-                        صحيحة
-                      </>
-                    ) : (
-                      <>
-                        <XCircle className="h-4 w-4" />
-                        خاطئة
-                      </>
-                    )}
-                  </span>
+                    الكل ({total})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewFilter('wrong')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                      reviewFilter === 'wrong'
+                        ? 'bg-white dark:bg-slate-900 text-red-600 dark:text-red-400 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    الأخطاء ({wrongCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewFilter('correct')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                      reviewFilter === 'correct'
+                        ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    الصحيحة ({correct})
+                  </button>
                 </div>
-
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {q.options.map((opt, optIdx) => {
-                    const isRightOpt = optIdx === q.correctIndex;
-                    const isUserOpt = optIdx === chosen;
-                    let cls = 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300';
-                    if (isRightOpt) {
-                      cls = 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-semibold';
-                    } else if (isUserOpt && !isRightOpt) {
-                      cls = 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200';
-                    }
-                    return (
-                      <div key={optIdx} className={`rounded-xl border px-3.5 py-2.5 ${cls}`}>
-                        {opt}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-xl px-3.5 py-2.5">
-                  <strong className="text-slate-900 dark:text-white">التوضيح: </strong>
-                  {q.explanation}
-                </p>
               </div>
-            );
-          })}
-        </div>
+
+              {reviewItems.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-600 dark:text-slate-300">
+                  {reviewFilter === 'wrong'
+                    ? 'لا توجد أخطاء في هذا الاختبار! أحسنت.'
+                    : 'لا توجد أسئلة في هذا التصنيف.'}
+                </div>
+              ) : (
+                reviewItems.map(({ q, idx, chosen }) => {
+                  const isCorrect = chosen === q.correctIndex;
+                  const isUnanswered = chosen === undefined;
+                  return (
+                    <div
+                      key={q.id}
+                      className={`rounded-2xl border bg-white dark:bg-slate-900 p-5 ${
+                        isCorrect
+                          ? 'border-slate-200 dark:border-slate-800'
+                          : 'border-red-200 dark:border-red-900/70'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white leading-relaxed">
+                          <span className="font-mono-num text-slate-400 ml-2">{idx + 1}.</span>
+                          {q.question}
+                        </p>
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-bold shrink-0 ${
+                            isCorrect
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {isCorrect ? (
+                            <>
+                              <CheckCircle2 className="h-4 w-4" />
+                              إجابة صحيحة
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="h-4 w-4" />
+                              {isUnanswered ? 'لم يُجب عنها' : 'إجابة خاطئة'}
+                            </>
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {q.options.map((opt, optIdx) => {
+                          const isRightOpt = optIdx === q.correctIndex;
+                          const isUserOpt = optIdx === chosen;
+                          let cls =
+                            'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300';
+                          if (isRightOpt) {
+                            cls =
+                              'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 font-semibold';
+                          } else if (isUserOpt && !isRightOpt) {
+                            cls =
+                              'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200 font-semibold';
+                          }
+                          return (
+                            <div key={optIdx} className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${cls}`}>
+                              <span>{opt}</span>
+                              {isRightOpt && (
+                                <span className="text-[11px] font-bold shrink-0">الصحيحة</span>
+                              )}
+                              {isUserOpt && !isRightOpt && (
+                                <span className="text-[11px] font-bold shrink-0">اختيارك</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-xl px-3.5 py-2.5">
+                        <strong className="text-slate-900 dark:text-white">
+                          {isCorrect ? 'التوضيح العلمي: ' : 'تفسير الخطأ والإجابة الصحيحة: '}
+                        </strong>
+                        {q.explanation}
+                      </p>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   }
@@ -343,7 +448,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             <span className="font-mono-num font-semibold">
               سؤال {safeCurrentIndex + 1} من {questions.length}
             </span>
-            <span>{isPracticeMode ? 'تدريب فوري مع الشرح' : 'امتحان نهائي (النتيجة بعد التسليم)'}</span>
+            <span>تظهر النتيجة وتفاصيل الأخطاء بعد التسليم</span>
           </div>
 
           <h3 className="mt-4 text-lg md:text-xl font-bold text-slate-900 dark:text-white leading-relaxed">
@@ -353,22 +458,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           <div className="mt-6 space-y-3">
             {currentQ.options.map((opt, idx) => {
               const isSelected = answers[currentQ.id] === idx;
-              const isCorrectOpt = idx === currentQ.correctIndex;
-              let cardClass =
-                'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-800 dark:text-slate-200 hover:border-[#0F2A5F]';
-
-              if (isPracticeMode && hasAnsweredCurrent) {
-                if (isCorrectOpt) {
-                  cardClass =
-                    'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100 font-semibold';
-                } else if (isSelected && !isCorrectOpt) {
-                  cardClass =
-                    'border-red-400 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-100';
-                }
-              } else if (isSelected) {
-                cardClass =
-                  'border-[#0F2A5F] bg-[#0F2A5F]/10 dark:border-blue-500 dark:bg-blue-950/40 text-[#0F2A5F] dark:text-blue-200 font-semibold';
-              }
+              const cardClass = isSelected
+                ? 'border-[#0F2A5F] bg-[#0F2A5F]/10 dark:border-blue-500 dark:bg-blue-950/40 text-[#0F2A5F] dark:text-blue-200 font-semibold'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-800 dark:text-slate-200 hover:border-[#0F2A5F]';
 
               return (
                 <button
@@ -387,16 +479,6 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               );
             })}
           </div>
-
-          {isPracticeMode && hasAnsweredCurrent && (
-            <div className="mt-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-              <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white mb-1">
-                <HelpCircle className="h-4 w-4 text-[#0F2A5F] dark:text-blue-400" />
-                <span>التفسير الأكاديمي:</span>
-              </div>
-              {currentQ.explanation}
-            </div>
-          )}
 
           <div className="mt-8 flex items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-800 pt-5">
             <button
