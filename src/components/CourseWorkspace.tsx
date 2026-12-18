@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   BookOpen,
@@ -21,11 +23,19 @@ import {
 } from 'lucide-react';
 import { DIFFICULTY_LABELS } from '../data/subjects';
 import { QUIZ_DIFFICULTIES } from '../lib/examConfig';
+import { db, logFirestoreError, OperationType } from '../lib/firebase';
 import {
   resolveFileDownloadUrl,
   resolveImageDisplayUrl,
   resolvePdfPreviewUrl,
 } from '../lib/mediaUrls';
+import {
+  buildMistakesQuizBank,
+  clearSubjectMistakes,
+  getMistakeBankId,
+  parseMistakeBankDoc,
+  removeSingleMistake,
+} from '../lib/mistakeBank';
 import {
   clearQuizDraft,
   formatDraftTime,
@@ -33,6 +43,7 @@ import {
   QuizDraft,
 } from '../lib/quizDrafts';
 import {
+  MistakeQuestionRecord,
   QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
@@ -42,6 +53,7 @@ import {
   VideoLecture,
 } from '../types';
 import { CertificateData, CertificateModal } from './CertificateCard';
+import { MistakesReviewView } from './MistakesReviewView';
 import { QuizRunner, QuizStartMode } from './QuizRunner';
 
 interface CourseWorkspaceProps {
@@ -91,6 +103,46 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const [previewImage, setPreviewImage] = useState<StudyMaterial | null>(null);
   const [previewPdf, setPreviewPdf] = useState<StudyMaterial | null>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<CertificateData | null>(null);
+  const [mistakes, setMistakes] = useState<MistakeQuestionRecord[]>([]);
+  const [showMistakesReview, setShowMistakesReview] = useState(false);
+  const [mistakesExamSnapshot, setMistakesExamSnapshot] = useState<MistakeQuestionRecord[] | null>(null);
+
+  useEffect(() => {
+    setShowMistakesReview(false);
+    setMistakesExamSnapshot(null);
+    const bankId = getMistakeBankId(student.uid, course.id);
+    const bankRef = doc(db, 'mistakeBanks', bankId);
+    const unsub = onSnapshot(
+      bankRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setMistakes([]);
+          return;
+        }
+        setMistakes(parseMistakeBankDoc(snap.data()));
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.GET, `mistakeBanks/${bankId}`);
+      }
+    );
+    return () => unsub();
+  }, [student.uid, course.id]);
+
+  const startMistakesExam = () => {
+    if (mistakes.length === 0) return;
+    setMistakesExamSnapshot([...mistakes]);
+    setShowMistakesReview(false);
+    setActiveQuizDifficulty(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenMistakesReview = () => {
+    setActiveQuizDifficulty(null);
+    setMistakesExamSnapshot(null);
+    setShowMistakesReview(true);
+    setActiveTab('quizzes');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const refreshDrafts = () => {
     setDraftsByDiff(getCourseQuizDrafts(student.uid, course.id));
@@ -135,6 +187,47 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   const courseImages = courseMaterials.filter((m) => m.materialType === 'image');
   const coursePdfs = courseMaterials.filter((m) => m.materialType === 'pdf');
 
+  if (mistakesExamSnapshot && mistakesExamSnapshot.length > 0) {
+    const sourceDifficultyById: Record<string, QuizDifficulty> = {};
+    for (const m of mistakesExamSnapshot) {
+      sourceDifficultyById[m.id] = m.difficulty;
+    }
+    return (
+      <QuizRunner
+        key={`${course.id}_mistakes_${mistakesExamSnapshot.length}`}
+        course={course}
+        quiz={buildMistakesQuizBank(course.name, mistakesExamSnapshot)}
+        student={student}
+        initialMode="fresh"
+        isMistakesExam
+        sourceDifficultyById={sourceDifficultyById}
+        onExit={() => {
+          setMistakesExamSnapshot(null);
+          setActiveTab('quizzes');
+        }}
+        onResultSaved={onResultSaved}
+      />
+    );
+  }
+
+  if (showMistakesReview) {
+    return (
+      <MistakesReviewView
+        course={course}
+        mistakes={mistakes}
+        onBack={() => {
+          setShowMistakesReview(false);
+          setActiveTab('quizzes');
+        }}
+        onStartExam={startMistakesExam}
+        onRemoveMistake={(qId) =>
+          removeSingleMistake(student.uid, course.id, qId, mistakes)
+        }
+        onClearAll={() => clearSubjectMistakes(student.uid, course.id)}
+      />
+    );
+  }
+
   if (activeQuizDifficulty) {
     return (
       <QuizRunner
@@ -144,6 +237,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
         student={student}
         initialMode={activeQuizMode}
         onDraftChange={refreshDrafts}
+        onOpenMistakesBank={handleOpenMistakesReview}
         onExit={() => {
           setActiveQuizDifficulty(null);
           refreshDrafts();
@@ -578,6 +672,68 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       {/* Tab 3: Graded Quizzes, Final Exam & True/False Quizzes */}
       {activeTab === 'quizzes' && (
         <div className="space-y-8">
+          {/* Cumulative Mistakes Bank & Exam Card */}
+          <div
+            className={`rounded-2xl border p-5 sm:p-6 shadow-sm transition-colors ${
+              mistakes.length > 0
+                ? 'border-rose-200 dark:border-rose-900/70 bg-rose-50/60 dark:bg-rose-950/20'
+                : 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/15'
+            }`}
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                    mistakes.length > 0
+                      ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300'
+                      : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {mistakes.length > 0 ? (
+                    <AlertTriangle className="h-5 w-5" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5" />
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                    {mistakes.length > 0
+                      ? `بنك الغلطات والامتحان التجميعي (${mistakes.length} ${
+                          mistakes.length === 1 ? 'سؤال' : 'أسئلة'
+                        })`
+                      : 'بنك الغلطات والامتحان التجميعي للمادة'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                    {mistakes.length > 0
+                      ? 'يجمع هذا القسم كل الأسئلة التي أخطأت فيها في امتحانات هذه المادة مع شرح تفصيلي لكل سؤال. عند إجابتك بشكل صحيح داخل الامتحان التجميعي يُزال السؤال تلقائياً.'
+                      : 'ممتاز! لا توجد لديك غلطات مسجلة في هذه المادة حالياً. أي سؤال تخطئ فيه في أي اختبار مستقبلاً سيُحفظ هنا تلقائياً مع شرحه.'}
+                  </p>
+                </div>
+              </div>
+
+              {mistakes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleOpenMistakesReview}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 px-4 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors min-h-[44px]"
+                  >
+                    <Lightbulb className="h-4 w-4" />
+                    عرض شرح الغلطات ({mistakes.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={startMistakesExam}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-rose-700 transition-colors min-h-[44px]"
+                  >
+                    <Play className="h-4 w-4" />
+                    ابدأ امتحان الغلطات التجميعي
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="space-y-3">
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">

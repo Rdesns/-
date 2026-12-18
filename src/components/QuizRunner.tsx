@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   CheckCircle2,
   Clock,
+  Lightbulb,
   Play,
   RotateCcw,
   XCircle,
@@ -18,13 +20,24 @@ import {
 } from '../lib/firebase';
 import { formatArabicDateTime } from '../lib/formatters';
 import {
+  recordQuizMistakes,
+  ReviewExamUpdateResult,
+  updateMistakesAfterReviewExam,
+} from '../lib/mistakeBank';
+import {
   clearQuizDraft,
   formatDraftTime,
   loadQuizDraft,
   QuizDraft,
   saveQuizDraft,
 } from '../lib/quizDrafts';
-import { QuizLevelBank, QuizResultRecord, StudentProfile, SubjectCourse } from '../types';
+import {
+  QuizDifficulty,
+  QuizLevelBank,
+  QuizResultRecord,
+  StudentProfile,
+  SubjectCourse,
+} from '../types';
 import { CertificateCard } from './CertificateCard';
 
 export type QuizStartMode = 'prompt' | 'resume' | 'fresh';
@@ -34,9 +47,12 @@ interface QuizRunnerProps {
   quiz: QuizLevelBank;
   student: StudentProfile;
   initialMode?: QuizStartMode;
+  isMistakesExam?: boolean;
+  sourceDifficultyById?: Record<string, QuizDifficulty>;
   onExit: () => void;
   onResultSaved: (result: QuizResultRecord) => void;
   onDraftChange?: () => void;
+  onOpenMistakesBank?: () => void;
 }
 
 export const QuizRunner: React.FC<QuizRunnerProps> = ({
@@ -44,19 +60,25 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   quiz,
   student,
   initialMode = 'prompt',
+  isMistakesExam = false,
+  sourceDifficultyById,
   onExit,
   onResultSaved,
   onDraftChange,
+  onOpenMistakesBank,
 }) => {
   const questions = quiz.questions;
   const maxDurationSeconds = quiz.timeLimitMinutes * 60;
+  const examTypeLabel = isMistakesExam
+    ? 'امتحان الغلطات التجميعي'
+    : DIFFICULTY_LABELS[quiz.difficulty];
   const validQuestionIds = useMemo(
     () => new Set(questions.map((q) => q.id)),
     [questions]
   );
 
   const initialBoot = useMemo(() => {
-    if (initialMode === 'fresh') {
+    if (isMistakesExam || initialMode === 'fresh') {
       return { draft: null as QuizDraft | null, showPrompt: false };
     }
     const found = loadQuizDraft(student.uid, course.id, quiz.difficulty, {
@@ -70,7 +92,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       return { draft: found, showPrompt: false };
     }
     return { draft: found, showPrompt: true };
-  }, [initialMode, student.uid, course.id, quiz.difficulty, validQuestionIds, maxDurationSeconds]);
+  }, [
+    isMistakesExam,
+    initialMode,
+    student.uid,
+    course.id,
+    quiz.difficulty,
+    validQuestionIds,
+    maxDurationSeconds,
+  ]);
 
   const [pendingDraft, setPendingDraft] = useState<QuizDraft | null>(() =>
     initialBoot.showPrompt ? initialBoot.draft : null
@@ -96,6 +126,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [mistakesSavedCount, setMistakesSavedCount] = useState<number>(0);
+  const [reviewUpdateSummary, setReviewUpdateSummary] =
+    useState<ReviewExamUpdateResult | null>(null);
+  const [mistakesSyncError, setMistakesSyncError] = useState('');
 
   const safeCurrentIndex = Math.min(currentIndex, Math.max(0, questions.length - 1));
   const currentQ = questions[safeCurrentIndex];
@@ -126,6 +160,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
   const persistCurrentDraft = useCallback(
     (override?: Partial<{ currentIndex: number; answers: Record<string, number>; secondsLeft: number; elapsedSeconds: number }>) => {
+      if (isMistakesExam) return;
       const snap = latestStateRef.current;
       if (!snap.isActiveAttempt) return;
       const nextAnswers = override?.answers ?? snap.answers;
@@ -148,17 +183,17 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
         updatedAtMs: Date.now(),
       });
     },
-    [student.uid, course.id, quiz.difficulty]
+    [isMistakesExam, student.uid, course.id, quiz.difficulty]
   );
 
   // If explicitly started fresh, clear any stale draft right away
   useEffect(() => {
-    if (initialMode === 'fresh') {
+    if (!isMistakesExam && initialMode === 'fresh') {
       clearQuizDraft(student.uid, course.id, quiz.difficulty);
       onDraftChange?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialMode]);
+  }, [initialMode, isMistakesExam]);
 
   useEffect(() => {
     if (!isActiveAttempt) return;
@@ -249,8 +284,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   };
 
   const handleRestartFromStart = () => {
-    clearQuizDraft(student.uid, course.id, quiz.difficulty);
-    onDraftChange?.();
+    if (!isMistakesExam) {
+      clearQuizDraft(student.uid, course.id, quiz.difficulty);
+      onDraftChange?.();
+    }
     setPendingDraft(null);
     setAnswers({});
     setCurrentIndex(0);
@@ -261,6 +298,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
     setSubmittedAt(null);
     setReviewFilter('all');
     setSaveError('');
+    setMistakesSyncError('');
+    setMistakesSavedCount(0);
+    setReviewUpdateSummary(null);
     setConfirmRestart(false);
   };
 
@@ -278,52 +318,106 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
   const handleFinishQuiz = async () => {
     if (submitted || saving) return;
-    clearQuizDraft(student.uid, course.id, quiz.difficulty);
-    onDraftChange?.();
+    if (!isMistakesExam) {
+      clearQuizDraft(student.uid, course.id, quiz.difficulty);
+      onDraftChange?.();
+    }
+
+    const { correct, total, percentage } = computeStats();
+    const wrongCount = total - correct;
     const finishDate = new Date();
     setSubmitted(true);
     setSubmittedAt(finishDate);
+    // Focus student immediately on wrong answers & their explanations when any mistake exists
+    setReviewFilter(wrongCount > 0 ? 'wrong' : 'all');
     setSaving(true);
     setSaveError('');
+    setMistakesSyncError('');
 
-    const { correct, total, percentage } = computeStats();
+    if (isMistakesExam) {
+      try {
+        const updateRes = await updateMistakesAfterReviewExam(
+          student.uid,
+          course.id,
+          questions,
+          answers,
+          sourceDifficultyById
+        );
+        setReviewUpdateSummary(updateRes);
+      } catch (err) {
+        setSaveError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تم تصحيح امتحان الغلطات، لكن تعذر تحديث بنك الغلطات حالياً.'
+          )
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const safeDuration = Math.min(14400, Math.round(Math.max(0, elapsedSeconds)));
     const resultId = `qr_${student.uid}_${course.id}_${quiz.difficulty}_${Date.now()}`;
     setSavedResultId(resultId);
     const path = `quizResults/${resultId}`;
 
-    try {
-      const payload = {
-        id: resultId,
-        studentUid: student.uid,
-        studentName: student.fullName.trim().slice(0, 100) || 'طالب',
-        department: student.department,
-        subjectId: course.id,
-        quizTitle: quiz.title.slice(0, 150),
-        difficulty: quiz.difficulty,
-        score: Math.round(correct),
-        totalQuestions: Math.max(1, Math.min(100, Math.round(total))),
-        correctAnswers: Math.round(correct),
-        percentage: Math.max(0, Math.min(100, Math.round(percentage))),
-        durationSeconds: safeDuration,
-        createdAt: serverTimestamp(),
-      };
-      await setDoc(doc(db, 'quizResults', resultId), payload);
-      onResultSaved({
-        ...payload,
-        createdAt: finishDate,
-      });
-    } catch (err) {
-      logFirestoreError(err, OperationType.CREATE, path);
-      setSaveError(
-        getFriendlyFirestoreErrorMessage(
-          err,
-          'تم تصحيح الاختبار، لكن تعذر مزامنة الدرجة مع السحابة حالياً.'
-        )
-      );
-    } finally {
-      setSaving(false);
-    }
+    const resultPromise = (async () => {
+      try {
+        const payload = {
+          id: resultId,
+          studentUid: student.uid,
+          studentName: student.fullName.trim().slice(0, 100) || 'طالب',
+          department: student.department,
+          subjectId: course.id,
+          quizTitle: quiz.title.slice(0, 150),
+          difficulty: quiz.difficulty,
+          score: Math.round(correct),
+          totalQuestions: Math.max(1, Math.min(100, Math.round(total))),
+          correctAnswers: Math.round(correct),
+          percentage: Math.max(0, Math.min(100, Math.round(percentage))),
+          durationSeconds: safeDuration,
+          createdAt: serverTimestamp(),
+        };
+        await setDoc(doc(db, 'quizResults', resultId), payload);
+        onResultSaved({
+          ...payload,
+          createdAt: finishDate,
+        });
+      } catch (err) {
+        logFirestoreError(err, OperationType.CREATE, path);
+        setSaveError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تم تصحيح الاختبار، لكن تعذر مزامنة الدرجة مع السحابة حالياً.'
+          )
+        );
+      }
+    })();
+
+    const mistakesPromise = (async () => {
+      if (wrongCount === 0) return;
+      try {
+        const count = await recordQuizMistakes(
+          student.uid,
+          course.id,
+          quiz.difficulty,
+          questions,
+          answers
+        );
+        setMistakesSavedCount(count);
+      } catch (err) {
+        setMistakesSyncError(
+          getFriendlyFirestoreErrorMessage(
+            err,
+            'تعذر حفظ الأخطاء في بنك الغلطات حالياً، لكن يمكنك مراجعة الشرح بالأسفل.'
+          )
+        );
+      }
+    })();
+
+    await Promise.all([resultPromise, mistakesPromise]);
+    setSaving(false);
   };
 
   const handleRetry = () => {
@@ -457,10 +551,14 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               </div>
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {course.name} · {DIFFICULTY_LABELS[quiz.difficulty]}
+                  {course.name} · {examTypeLabel}
                 </p>
                 <h2 className="mt-1 text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
-                  نتيجة الاختبار: {gradeLabel}
+                  {isMistakesExam
+                    ? correct === total
+                      ? 'ممتاز! أتقنت جميع غلطاتك السابقة'
+                      : `أتقنت ${correct} من ${total} من أخطائك`
+                    : `نتيجة الاختبار: ${gradeLabel}`}
                 </h2>
               </div>
             </div>
@@ -470,7 +568,9 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 <p className="font-mono-num text-3xl font-extrabold text-[#0F2A5F] dark:text-blue-400">
                   {correct} / {total}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">الدرجة المستحقة</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isMistakesExam ? 'تم إتقانها' : 'الدرجة المستحقة'}
+                </p>
               </div>
               <div className="h-10 w-px bg-slate-200 dark:bg-slate-800" />
               <div className="text-center">
@@ -497,12 +597,59 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
             </div>
           </div>
 
+          {/* Mistake bank status notice */}
+          {isMistakesExam && reviewUpdateSummary && (
+            <div className="mt-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 px-4 py-3 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {reviewUpdateSummary.masteredCount > 0
+                  ? `تمت إزالة ${reviewUpdateSummary.masteredCount} سؤالاً أتقنته من بنك غلطات ${course.name}. `
+                  : ''}
+                {reviewUpdateSummary.totalBankRemaining > 0
+                  ? `تبقى لديك ${reviewUpdateSummary.totalBankRemaining} سؤالاً في بنك الغلطات لمراجعتها لاحقاً.`
+                  : `أصبح بنك غلطات ${course.name} نظيفاً تماماً الآن!`}
+              </span>
+            </div>
+          )}
+
+          {!isMistakesExam && total - correct > 0 && (
+            <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {mistakesSyncError
+                    ? mistakesSyncError
+                    : mistakesSavedCount > 0
+                    ? `تم حفظ ${mistakesSavedCount} ${
+                        mistakesSavedCount === 1 ? 'سؤال خطأ' : 'أسئلة خطأ'
+                      } تلقائياً في بنك غلطات ${course.name} لتتمكن من حلها في الامتحان التجميعي.`
+                    : `جاري حفظ أخطائك في بنك غلطات ${course.name} لتتمكن من مراجعتها لاحقاً...`}
+                </span>
+              </div>
+              {onOpenMistakesBank && (
+                <button
+                  type="button"
+                  onClick={onOpenMistakesBank}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700 transition-colors shrink-0"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  فتح بنك الغلطات
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 {saving
-                  ? 'جاري حفظ درجتك في سجل الطالب ولوحة الإدارة...'
-                  : saveError || 'تم تسجيل الدرجة بنجاح في سجل درجاتك.'}
+                  ? isMistakesExam
+                    ? 'جاري تحديث بنك الغلطات الخاص بك...'
+                    : 'جاري حفظ درجتك في سجل الطالب ولوحة الإدارة...'
+                  : saveError ||
+                    (isMistakesExam
+                      ? 'تم تحديث بنك الغلطات بنجاح.'
+                      : 'تم تسجيل الدرجة بنجاح في سجل درجاتك.')}
               </p>
               {submittedAt && (
                 <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
@@ -511,13 +658,15 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
               )}
             </div>
             <div className="flex items-center gap-3">
-              <button
-                onClick={handleRetry}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-white hover:bg-slate-50 transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="h-4 w-4" />
-                إعادة المحاولة
-              </button>
+              {!isMistakesExam && (
+                <button
+                  onClick={handleRetry}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-white hover:bg-slate-50 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  إعادة المحاولة
+                </button>
+              )}
               <button
                 onClick={onExit}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#0F2A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap"
@@ -529,8 +678,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
         </div>
 
-        {/* Appreciation Certificate on 100% Perfect Score */}
-        {total > 0 && correct === total && (
+        {/* Appreciation Certificate on 100% Perfect Score (regular exams only) */}
+        {!isMistakesExam && total > 0 && correct === total && (
           <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm anim-page-enter">
             <CertificateCard
               certificate={{
@@ -683,12 +832,37 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                         })}
                       </div>
 
-                      <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-xl px-3.5 py-2.5">
-                        <strong className="text-slate-900 dark:text-white">
-                          {isCorrect ? 'التوضيح العلمي: ' : 'تفسير الخطأ والإجابة الصحيحة: '}
-                        </strong>
-                        {q.explanation}
-                      </p>
+                      {isCorrect ? (
+                        <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/70 rounded-xl px-3.5 py-2.5">
+                          <strong className="text-slate-900 dark:text-white">
+                            التوضيح العلمي:{' '}
+                          </strong>
+                          {q.explanation}
+                        </p>
+                      ) : (
+                        <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/25 p-4 space-y-2.5">
+                          <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900 dark:text-amber-300">
+                            <Lightbulb className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span>شرح الخطأ ولماذا الإجابة الصحيحة هي الأدق</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] sm:text-xs">
+                            <div className="rounded-lg bg-rose-100/75 dark:bg-rose-950/40 px-3 py-2 text-rose-900 dark:text-rose-200">
+                              <span className="font-bold">إجابتك: </span>
+                              {chosen !== undefined && q.options[chosen]
+                                ? q.options[chosen]
+                                : 'لم تختر إجابة'}
+                            </div>
+                            <div className="rounded-lg bg-emerald-100/75 dark:bg-emerald-950/40 px-3 py-2 text-emerald-900 dark:text-emerald-200">
+                              <span className="font-bold">الإجابة الصحيحة: </span>
+                              {q.options[q.correctIndex]}
+                            </div>
+                          </div>
+                          <p className="text-xs sm:text-sm leading-relaxed text-amber-950/95 dark:text-amber-100">
+                            <strong className="font-extrabold">الشرح: </strong>
+                            {q.explanation}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -715,7 +889,10 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </button>
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {course.name} · {DIFFICULTY_LABELS[quiz.difficulty]} · يُحفظ التقدم تلقائياً
+              {course.name} · {examTypeLabel}
+              {isMistakesExam
+                ? ' · الأسئلة التي تجيبها صح تُزال من البنك'
+                : ' · يُحفظ التقدم تلقائياً'}
             </p>
             <h2 className="text-sm md:text-base font-bold text-slate-900 dark:text-white">
               {quiz.title}

@@ -223,3 +223,24 @@ export interface PlatformNotificationRecord {
   createdByUid?: string;
   createdAt?: unknown;
 }
+
+export interface MistakeQuestionRecord {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  difficulty: QuizDifficulty;
+  lastWrongIndex: number; // -1 means unanswered
+  wrongCount: number;
+  updatedAtMs: number;
+}
+
+export interface MistakeBankRecord {
+  id: string;
+  studentUid: string;
+  subjectId: SubjectId;
+  mistakes: MistakeQuestionRecord[];
+  updatedAt?: unknown;
+}
+
