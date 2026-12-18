@@ -17,6 +17,7 @@ import {
   Bell,
   BookOpen,
   ChevronLeft,
+  Clock,
   Film,
   GraduationCap,
   Home,
@@ -24,6 +25,8 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Play,
+  RotateCcw,
   Share2,
   Shield,
   Sun,
@@ -35,6 +38,7 @@ import { CourseWorkspace } from './components/CourseWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotificationsPage } from './components/NotificationsPage';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { QuizStartMode } from './components/QuizRunner';
 import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentChatPage } from './components/StudentChatPage';
 import { StudentGradesPage } from './components/StudentGradesPage';
@@ -43,7 +47,7 @@ import { SupportPage } from './components/SupportPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
-import { COURSE_MAP, COURSES, DEPARTMENT_LABELS } from './data/subjects';
+import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from './data/subjects';
 import { getCourseTotalQuestions, resolveCourseWithConfigs } from './lib/examConfig';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
@@ -56,11 +60,17 @@ import {
 } from './lib/firebase';
 import { timestampToMs } from './lib/formatters';
 import {
+  clearQuizDraft,
+  formatDraftTime,
+  getAllUserQuizDrafts,
+} from './lib/quizDrafts';
+import {
   ChatChannel,
   ChatMessageRecord,
   ChatSettingsRecord,
   ExamConfigRecord,
   PlatformNotificationRecord,
+  QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
   StudyMaterial,
@@ -176,6 +186,13 @@ function MainApp() {
 
   const [page, setPage] = useState<PageView>('home');
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('law');
+  const [pendingQuizLaunch, setPendingQuizLaunch] = useState<{
+    subjectId: SubjectId;
+    difficulty: QuizDifficulty;
+    mode: QuizStartMode;
+  } | null>(null);
+  const [draftRefreshTick, setDraftRefreshTick] = useState(0);
+  const [latestQuizDraft, setLatestQuizDraft] = useState<ReturnType<typeof getAllUserQuizDrafts>[number] | null>(null);
 
   const [studentResults, setStudentResults] = useState<QuizResultRecord[]>([]);
   const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
@@ -666,6 +683,15 @@ function MainApp() {
     }
   }, [page, currentUid, notifications, seenNotifIds, visitUnreadNotifIds.size]);
 
+  useEffect(() => {
+    if (!currentUid) {
+      setLatestQuizDraft(null);
+      return;
+    }
+    const drafts = getAllUserQuizDrafts(currentUid);
+    setLatestQuizDraft(drafts[0] ?? null);
+  }, [currentUid, page, draftRefreshTick]);
+
   const studentDept = studentProfile?.department ?? null;
   const studentDisplayName = studentProfile?.fullName ?? '';
 
@@ -808,7 +834,25 @@ function MainApp() {
   const activeCourse = resolveCourseWithConfigs(baseActiveCourse, examConfigs);
 
   const openCourse = (subjectId: SubjectId) => {
+    setPendingQuizLaunch(null);
     setSelectedSubjectId(subjectId);
+    setPage('course');
+    setDrawerOpen(false);
+    setDraftRefreshTick((t) => t + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSavedQuiz = (
+    subjectId: SubjectId,
+    difficulty: QuizDifficulty,
+    mode: QuizStartMode
+  ) => {
+    if (mode === 'fresh') {
+      clearQuizDraft(studentProfile.uid, subjectId, difficulty);
+      setDraftRefreshTick((t) => t + 1);
+    }
+    setSelectedSubjectId(subjectId);
+    setPendingQuizLaunch({ subjectId, difficulty, mode });
     setPage('course');
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -818,8 +862,10 @@ function MainApp() {
     if (target === 'admin') {
       setAdminInitialTab('students');
     }
+    setPendingQuizLaunch(null);
     setPage(target);
     setDrawerOpen(false);
+    setDraftRefreshTick((t) => t + 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1078,6 +1124,54 @@ function MainApp() {
               </div>
             </section>
 
+            {/* Unfinished Exam Quick Recovery Banner */}
+            {latestQuizDraft && (() => {
+              const draftCourse = COURSE_MAP[latestQuizDraft.subjectId];
+              const answeredCount = Object.keys(latestQuizDraft.answers).length;
+              return (
+                <section className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/35 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm anim-fade-in">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-slate-950">
+                      <Clock className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                        لديك امتحان غير مكتمل — {draftCourse?.name || 'مادة دراسية'} ({DIFFICULTY_LABELS[latestQuizDraft.difficulty]})
+                      </h2>
+                      <p className="text-xs text-amber-900/90 dark:text-amber-200">
+                        توقفت عند سؤال {latestQuizDraft.currentIndex + 1} من {latestQuizDraft.totalQuestions} · تم حل {answeredCount} · الوقت المتبقي{' '}
+                        <span className="font-mono-num font-bold">
+                          {formatDraftTime(latestQuizDraft.secondsLeft)}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSavedQuiz(latestQuizDraft.subjectId, latestQuizDraft.difficulty, 'fresh')
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-amber-100/60 dark:hover:bg-slate-800 transition-colors min-h-[42px]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      إعادة من البداية
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSavedQuiz(latestQuizDraft.subjectId, latestQuizDraft.difficulty, 'resume')
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors min-h-[42px]"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      استكمال الامتحان
+                    </button>
+                  </div>
+                </section>
+              );
+            })()}
+
             {/* Full-Width 4-Column KPI Strip */}
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
@@ -1180,7 +1274,19 @@ function MainApp() {
             videos={videos}
             materials={materials}
             isAdminUser={isAdminUser}
-            onBack={() => setPage('home')}
+            initialQuizDifficulty={
+              pendingQuizLaunch && pendingQuizLaunch.subjectId === activeCourse.id
+                ? pendingQuizLaunch.difficulty
+                : null
+            }
+            initialQuizMode={
+              pendingQuizLaunch && pendingQuizLaunch.subjectId === activeCourse.id
+                ? pendingQuizLaunch.mode
+                : 'prompt'
+            }
+            onInitialQuizConsumed={() => setPendingQuizLaunch(null)}
+            onDraftChange={() => setDraftRefreshTick((t) => t + 1)}
+            onBack={() => navigateTo('home')}
             onResultSaved={(res) =>
               setStudentResults((prev) => (prev.some((r) => r.id === res.id) ? prev : [res, ...prev]))
             }

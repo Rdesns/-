@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   ArrowRight,
   Award,
   CheckCircle2,
   Clock,
+  Play,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
@@ -16,42 +17,151 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { formatArabicDateTime } from '../lib/formatters';
+import {
+  clearQuizDraft,
+  formatDraftTime,
+  loadQuizDraft,
+  QuizDraft,
+  saveQuizDraft,
+} from '../lib/quizDrafts';
 import { QuizLevelBank, QuizResultRecord, StudentProfile, SubjectCourse } from '../types';
 import { CertificateCard } from './CertificateCard';
+
+export type QuizStartMode = 'prompt' | 'resume' | 'fresh';
 
 interface QuizRunnerProps {
   course: SubjectCourse;
   quiz: QuizLevelBank;
   student: StudentProfile;
+  initialMode?: QuizStartMode;
   onExit: () => void;
   onResultSaved: (result: QuizResultRecord) => void;
+  onDraftChange?: () => void;
 }
 
 export const QuizRunner: React.FC<QuizRunnerProps> = ({
   course,
   quiz,
   student,
+  initialMode = 'prompt',
   onExit,
   onResultSaved,
+  onDraftChange,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const questions = quiz.questions;
+  const maxDurationSeconds = quiz.timeLimitMinutes * 60;
+  const validQuestionIds = useMemo(
+    () => new Set(questions.map((q) => q.id)),
+    [questions]
+  );
+
+  const initialBoot = useMemo(() => {
+    if (initialMode === 'fresh') {
+      return { draft: null as QuizDraft | null, showPrompt: false };
+    }
+    const found = loadQuizDraft(student.uid, course.id, quiz.difficulty, {
+      validQuestionIds,
+      maxDurationSeconds,
+    });
+    if (!found) {
+      return { draft: null as QuizDraft | null, showPrompt: false };
+    }
+    if (initialMode === 'resume') {
+      return { draft: found, showPrompt: false };
+    }
+    return { draft: found, showPrompt: true };
+  }, [initialMode, student.uid, course.id, quiz.difficulty, validQuestionIds, maxDurationSeconds]);
+
+  const [pendingDraft, setPendingDraft] = useState<QuizDraft | null>(() =>
+    initialBoot.showPrompt ? initialBoot.draft : null
+  );
+  const [currentIndex, setCurrentIndex] = useState(() =>
+    !initialBoot.showPrompt && initialBoot.draft ? initialBoot.draft.currentIndex : 0
+  );
+  const [answers, setAnswers] = useState<Record<string, number>>(() =>
+    !initialBoot.showPrompt && initialBoot.draft ? initialBoot.draft.answers : {}
+  );
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [secondsLeft, setSecondsLeft] = useState(quiz.timeLimitMinutes * 60);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    !initialBoot.showPrompt && initialBoot.draft
+      ? initialBoot.draft.secondsLeft
+      : maxDurationSeconds
+  );
+  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
+    !initialBoot.showPrompt && initialBoot.draft ? initialBoot.draft.elapsedSeconds : 0
+  );
   const [savedResultId, setSavedResultId] = useState<string>('');
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
+  const [confirmRestart, setConfirmRestart] = useState(false);
 
-  const questions = quiz.questions;
   const safeCurrentIndex = Math.min(currentIndex, Math.max(0, questions.length - 1));
   const currentQ = questions[safeCurrentIndex];
   const answeredCount = Object.keys(answers).length;
 
+  const isActiveAttempt = !submitted && !pendingDraft;
+
+  // Keep latest attempt snapshot in ref for safe unmount / visibilitychange / unload persistence
+  const latestStateRef = useRef({
+    currentIndex: safeCurrentIndex,
+    answers,
+    secondsLeft,
+    elapsedSeconds,
+    isActiveAttempt,
+    totalQuestions: questions.length,
+  });
+
   useEffect(() => {
-    if (submitted) return;
+    latestStateRef.current = {
+      currentIndex: safeCurrentIndex,
+      answers,
+      secondsLeft,
+      elapsedSeconds,
+      isActiveAttempt,
+      totalQuestions: questions.length,
+    };
+  }, [safeCurrentIndex, answers, secondsLeft, elapsedSeconds, isActiveAttempt, questions.length]);
+
+  const persistCurrentDraft = useCallback(
+    (override?: Partial<{ currentIndex: number; answers: Record<string, number>; secondsLeft: number; elapsedSeconds: number }>) => {
+      const snap = latestStateRef.current;
+      if (!snap.isActiveAttempt) return;
+      const nextAnswers = override?.answers ?? snap.answers;
+      const nextIndex = override?.currentIndex ?? snap.currentIndex;
+      const nextSecondsLeft = override?.secondsLeft ?? snap.secondsLeft;
+      const nextElapsed = override?.elapsedSeconds ?? snap.elapsedSeconds;
+
+      const hasProgress =
+        Object.keys(nextAnswers).length > 0 || nextIndex > 0 || nextElapsed >= 3;
+      if (!hasProgress || nextSecondsLeft <= 0) return;
+
+      saveQuizDraft(student.uid, {
+        subjectId: course.id,
+        difficulty: quiz.difficulty,
+        currentIndex: nextIndex,
+        answers: nextAnswers,
+        secondsLeft: nextSecondsLeft,
+        elapsedSeconds: nextElapsed,
+        totalQuestions: snap.totalQuestions,
+        updatedAtMs: Date.now(),
+      });
+    },
+    [student.uid, course.id, quiz.difficulty]
+  );
+
+  // If explicitly started fresh, clear any stale draft right away
+  useEffect(() => {
+    if (initialMode === 'fresh') {
+      clearQuizDraft(student.uid, course.id, quiz.difficulty);
+      onDraftChange?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (!isActiveAttempt) return;
     const timer = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
       setSecondsLeft((prev) => {
@@ -63,27 +173,95 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [submitted]);
+  }, [isActiveAttempt]);
+
+  // Periodic save every 5 seconds while exam is running
+  useEffect(() => {
+    if (!isActiveAttempt) return;
+    const saveInterval = window.setInterval(() => {
+      persistCurrentDraft();
+    }, 5000);
+    return () => window.clearInterval(saveInterval);
+  }, [isActiveAttempt, persistCurrentDraft]);
+
+  // Save immediately when switching tabs, closing browser, or navigating away
+  useEffect(() => {
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        persistCurrentDraft();
+      }
+    };
+    const handlePageHide = () => {
+      persistCurrentDraft();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    return () => {
+      persistCurrentDraft();
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [persistCurrentDraft]);
+
+  // Save immediately on question navigation
+  useEffect(() => {
+    if (!isActiveAttempt) return;
+    persistCurrentDraft();
+  }, [safeCurrentIndex, isActiveAttempt, persistCurrentDraft]);
 
   useEffect(() => {
-    if (secondsLeft === 0 && !submitted) {
+    if (secondsLeft === 0 && isActiveAttempt) {
       void handleFinishQuiz();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft]);
+  }, [secondsLeft, isActiveAttempt]);
 
-  const formatTime = (sec: number) => {
-    const mins = Math.floor(sec / 60);
-    const rem = sec % 60;
-    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  };
+  const formatTime = (sec: number) => formatDraftTime(sec);
 
   const handleSelectOption = (optionIndex: number) => {
-    if (submitted) return;
-    setAnswers((prev) => ({
-      ...prev,
-      [currentQ.id]: optionIndex,
-    }));
+    if (!isActiveAttempt) return;
+    setAnswers((prev) => {
+      const next = {
+        ...prev,
+        [currentQ.id]: optionIndex,
+      };
+      persistCurrentDraft({ answers: next });
+      return next;
+    });
+  };
+
+  const handleExitWithSave = () => {
+    persistCurrentDraft();
+    onDraftChange?.();
+    onExit();
+  };
+
+  const handleResumeDraft = () => {
+    if (!pendingDraft) return;
+    setCurrentIndex(pendingDraft.currentIndex);
+    setAnswers(pendingDraft.answers);
+    setSecondsLeft(pendingDraft.secondsLeft);
+    setElapsedSeconds(pendingDraft.elapsedSeconds);
+    setPendingDraft(null);
+    setConfirmRestart(false);
+  };
+
+  const handleRestartFromStart = () => {
+    clearQuizDraft(student.uid, course.id, quiz.difficulty);
+    onDraftChange?.();
+    setPendingDraft(null);
+    setAnswers({});
+    setCurrentIndex(0);
+    setSubmitted(false);
+    setSecondsLeft(maxDurationSeconds);
+    setElapsedSeconds(0);
+    setSavedResultId('');
+    setSubmittedAt(null);
+    setReviewFilter('all');
+    setSaveError('');
+    setConfirmRestart(false);
   };
 
   const computeStats = () => {
@@ -100,6 +278,8 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
   const handleFinishQuiz = async () => {
     if (submitted || saving) return;
+    clearQuizDraft(student.uid, course.id, quiz.difficulty);
+    onDraftChange?.();
     const finishDate = new Date();
     setSubmitted(true);
     setSubmittedAt(finishDate);
@@ -131,7 +311,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       await setDoc(doc(db, 'quizResults', resultId), payload);
       onResultSaved({
         ...payload,
-        createdAt: submittedAt ?? new Date(),
+        createdAt: finishDate,
       });
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, path);
@@ -147,19 +327,110 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
   };
 
   const handleRetry = () => {
-    setAnswers({});
-    setCurrentIndex(0);
-    setSubmitted(false);
-    setSecondsLeft(quiz.timeLimitMinutes * 60);
-    setElapsedSeconds(0);
-    setSavedResultId('');
-    setSubmittedAt(null);
-    setReviewFilter('all');
-    setSaveError('');
+    handleRestartFromStart();
   };
 
   if (!currentQ) {
     return null;
+  }
+
+  if (pendingDraft) {
+    const savedAnsweredCount = Object.keys(pendingDraft.answers).length;
+    const savedProgressPct = Math.round(
+      (savedAnsweredCount / Math.max(1, questions.length)) * 100
+    );
+
+    return (
+      <div className="mx-auto max-w-xl py-6 anim-modal-pop">
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-900/70 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm space-y-6">
+          <div className="flex items-start gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+              <Clock className="h-6 w-6" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                {course.name} · {DIFFICULTY_LABELS[quiz.difficulty]}
+              </p>
+              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+                لديك محاولة غير مكتملة محفوظة
+              </h2>
+              <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                يبدو أنك خرجت من الامتحان قبل تسليمه. يمكنك المتابعة من نفس السؤال وبنفس الوقت المتبقي أو البدء من جديد.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-4 text-center">
+            <div>
+              <p className="font-mono-num text-base sm:text-lg font-extrabold text-[#0F2A5F] dark:text-blue-400">
+                {pendingDraft.currentIndex + 1} / {questions.length}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                السؤال الذي توقفت عنده
+              </p>
+            </div>
+            <div>
+              <p className="font-mono-num text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                {savedAnsweredCount} / {questions.length}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                الأسئلة المحلولة
+              </p>
+            </div>
+            <div>
+              <p className="font-mono-num text-base sm:text-lg font-extrabold text-amber-700 dark:text-amber-300">
+                {formatTime(pendingDraft.secondsLeft)}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                الوقت المتبقي
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className="h-full rounded-full bg-[#0F2A5F] dark:bg-blue-500 transition-all"
+                style={{ width: `${savedProgressPct}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-left">
+              آخر حفظ: {formatArabicDateTime(pendingDraft.updatedAtMs)}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleResumeDraft}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] px-5 py-3 text-sm font-bold text-white hover:bg-[#173B82] transition-colors min-h-[46px]"
+            >
+              <Play className="h-4 w-4" />
+              متابعة من مكان ما توقفت
+            </button>
+            <button
+              type="button"
+              onClick={handleRestartFromStart}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-5 py-3 text-sm font-bold text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors min-h-[46px]"
+            >
+              <RotateCcw className="h-4 w-4" />
+              إعادة من البداية
+            </button>
+          </div>
+
+          <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onExit}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+            >
+              <ArrowRight className="h-4 w-4" />
+              العودة للمادة بدون تغيير المحاولة المحفوظة
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const { correct, total, percentage } = computeStats();
@@ -435,15 +706,16 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 md:p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <button
-            onClick={onExit}
+            onClick={handleExitWithSave}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            aria-label="العودة للمادة"
+            aria-label="العودة للمادة (مع حفظ التقدم)"
+            title="العودة للمادة (يُحفظ تقدمك تلقائياً)"
           >
             <ArrowRight className="h-5 w-5" />
           </button>
           <div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {course.name} · {DIFFICULTY_LABELS[quiz.difficulty]}
+              {course.name} · {DIFFICULTY_LABELS[quiz.difficulty]} · يُحفظ التقدم تلقائياً
             </p>
             <h2 className="text-sm md:text-base font-bold text-slate-900 dark:text-white">
               {quiz.title}
@@ -451,7 +723,38 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          {confirmRestart ? (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5">
+              <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                إعادة من البداية؟
+              </span>
+              <button
+                type="button"
+                onClick={handleRestartFromStart}
+                className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+              >
+                نعم
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRestart(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+              >
+                إلغاء
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmRestart(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              title="إعادة الامتحان من السؤال الأول"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">إعادة من البداية</span>
+            </button>
+          )}
           <div className="text-xs text-slate-600 dark:text-slate-300 font-mono-num">
             تم حل {answeredCount} من {questions.length}
           </div>

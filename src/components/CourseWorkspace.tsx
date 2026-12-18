@@ -1,18 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Download,
   ExternalLink,
   FileText,
   Image as ImageIcon,
   Lightbulb,
   Maximize2,
+  Play,
   PlayCircle,
   Plus,
+  RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -24,6 +27,12 @@ import {
   resolvePdfPreviewUrl,
 } from '../lib/mediaUrls';
 import {
+  clearQuizDraft,
+  formatDraftTime,
+  getCourseQuizDrafts,
+  QuizDraft,
+} from '../lib/quizDrafts';
+import {
   QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
@@ -33,7 +42,7 @@ import {
   VideoLecture,
 } from '../types';
 import { CertificateData, CertificateModal } from './CertificateCard';
-import { QuizRunner } from './QuizRunner';
+import { QuizRunner, QuizStartMode } from './QuizRunner';
 
 interface CourseWorkspaceProps {
   course: SubjectCourse;
@@ -42,6 +51,10 @@ interface CourseWorkspaceProps {
   videos: VideoLecture[];
   materials: StudyMaterial[];
   isAdminUser?: boolean;
+  initialQuizDifficulty?: QuizDifficulty | null;
+  initialQuizMode?: QuizStartMode;
+  onInitialQuizConsumed?: () => void;
+  onDraftChange?: () => void;
   onBack: () => void;
   onResultSaved: (result: QuizResultRecord) => void;
   onPlayVideo: (video: VideoLecture) => void;
@@ -55,17 +68,58 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   videos,
   materials,
   isAdminUser = false,
+  initialQuizDifficulty = null,
+  initialQuizMode = 'prompt',
+  onInitialQuizConsumed,
+  onDraftChange,
   onBack,
   onResultSaved,
   onPlayVideo,
   onOpenAdminMaterials,
 }) => {
-  const [activeTab, setActiveTab] = useState<'lessons' | 'summaries' | 'quizzes'>('lessons');
+  const [activeTab, setActiveTab] = useState<'lessons' | 'summaries' | 'quizzes'>(() =>
+    initialQuizDifficulty ? 'quizzes' : 'lessons'
+  );
   const [activeLessonIndex, setActiveLessonIndex] = useState(0);
-  const [activeQuizDifficulty, setActiveQuizDifficulty] = useState<QuizDifficulty | null>(null);
+  const [activeQuizDifficulty, setActiveQuizDifficulty] = useState<QuizDifficulty | null>(
+    initialQuizDifficulty
+  );
+  const [activeQuizMode, setActiveQuizMode] = useState<QuizStartMode>(initialQuizMode);
+  const [draftsByDiff, setDraftsByDiff] = useState<Partial<Record<QuizDifficulty, QuizDraft>>>(() =>
+    getCourseQuizDrafts(student.uid, course.id)
+  );
   const [previewImage, setPreviewImage] = useState<StudyMaterial | null>(null);
   const [previewPdf, setPreviewPdf] = useState<StudyMaterial | null>(null);
   const [selectedCertificate, setSelectedCertificate] = useState<CertificateData | null>(null);
+
+  const refreshDrafts = () => {
+    setDraftsByDiff(getCourseQuizDrafts(student.uid, course.id));
+    onDraftChange?.();
+  };
+
+  useEffect(() => {
+    if (initialQuizDifficulty) {
+      setActiveTab('quizzes');
+      setActiveQuizDifficulty(initialQuizDifficulty);
+      setActiveQuizMode(initialQuizMode);
+      onInitialQuizConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuizDifficulty, initialQuizMode]);
+
+  useEffect(() => {
+    setDraftsByDiff(getCourseQuizDrafts(student.uid, course.id));
+  }, [student.uid, course.id, activeQuizDifficulty]);
+
+  const startQuiz = (diff: QuizDifficulty, mode: QuizStartMode) => {
+    if (mode === 'fresh') {
+      clearQuizDraft(student.uid, course.id, diff);
+      refreshDrafts();
+    }
+    setActiveQuizMode(mode);
+    setActiveQuizDifficulty(diff);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const courseVideos = videos.filter(
     (v) =>
@@ -84,10 +138,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   if (activeQuizDifficulty) {
     return (
       <QuizRunner
+        key={`${course.id}_${activeQuizDifficulty}_${activeQuizMode}`}
         course={course}
         quiz={course.quizzes[activeQuizDifficulty]}
         student={student}
-        onExit={() => setActiveQuizDifficulty(null)}
+        initialMode={activeQuizMode}
+        onDraftChange={refreshDrafts}
+        onExit={() => {
+          setActiveQuizDifficulty(null);
+          refreshDrafts();
+        }}
         onResultSaved={onResultSaved}
       />
     );
@@ -531,6 +591,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               {mcqOrder.map((diff) => {
                 const qBank = course.quizzes[diff];
                 const best = getBestScore(diff);
+                const draft = draftsByDiff[diff];
+                const draftAnswered = draft ? Object.keys(draft.answers).length : 0;
                 const isFinal = diff === 'final';
                 return (
                   <div
@@ -538,6 +600,8 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                     className={`rounded-2xl border p-6 shadow-sm flex flex-col justify-between ${
                       isFinal
                         ? 'border-[#0F2A5F] bg-[#0F2A5F] text-white'
+                        : draft
+                        ? 'border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900'
                         : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                     }`}
                   >
@@ -565,6 +629,22 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       >
                         {qBank.subtitle}
                       </p>
+
+                      {draft && (
+                        <div
+                          className={`mt-3 rounded-xl border px-3 py-2 text-[11px] font-semibold flex items-center gap-2 ${
+                            isFinal
+                              ? 'border-amber-300/40 bg-white/10 text-amber-200'
+                              : 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            محاولة محفوظة: سؤال {draft.currentIndex + 1} من {qBank.questions.length} · تم حل {draftAnswered} · متبقي{' '}
+                            <span className="font-mono-num">{formatDraftTime(draft.secondsLeft)}</span>
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-6 pt-4 border-t border-current/10 flex flex-wrap items-center justify-between gap-3">
@@ -608,17 +688,42 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                           </button>
                         )}
 
-                        <button
-                          onClick={() => setActiveQuizDifficulty(diff)}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
-                            isFinal
-                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                              : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
-                          }`}
-                        >
-                          <Sparkles className="h-4 w-4" />
-                          {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
-                        </button>
+                        {draft ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startQuiz(diff, 'fresh')}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                                isFinal
+                                  ? 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              إعادة من البداية
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startQuiz(diff, 'resume')}
+                              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap min-h-[44px]"
+                            >
+                              <Play className="h-4 w-4" />
+                              استكمال الامتحان
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => startQuiz(diff, 'prompt')}
+                            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap min-h-[44px] ${
+                              isFinal
+                                ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                                : 'bg-[#0F2A5F] text-white hover:bg-[#173B82]'
+                            }`}
+                          >
+                            <Sparkles className="h-4 w-4" />
+                            {best ? 'إعادة الاختبار' : 'ابدأ الاختبار الآن'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -640,12 +745,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
               {tfOrder.map((diff) => {
                 const qBank = course.quizzes[diff];
                 const best = getBestScore(diff);
+                const draft = draftsByDiff[diff];
+                const draftAnswered = draft ? Object.keys(draft.answers).length : 0;
                 const isLarge = diff === 'tf_large';
                 return (
                   <div
                     key={diff}
                     className={`rounded-2xl border p-6 shadow-sm flex flex-col justify-between ${
-                      isLarge
+                      draft
+                        ? 'border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900'
+                        : isLarge
                         ? 'border-teal-300 dark:border-teal-900/70 bg-teal-50/40 dark:bg-teal-950/20'
                         : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
                     }`}
@@ -666,6 +775,16 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                       <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                         {qBank.subtitle}
                       </p>
+
+                      {draft && (
+                        <div className="mt-3 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/35 px-3 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                          <Clock className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            محاولة محفوظة: سؤال {draft.currentIndex + 1} من {qBank.questions.length} · تم حل {draftAnswered} · متبقي{' '}
+                            <span className="font-mono-num">{formatDraftTime(draft.secondsLeft)}</span>
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-6 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -703,13 +822,34 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                           </button>
                         )}
 
-                        <button
-                          onClick={() => setActiveQuizDifficulty(diff)}
-                          className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 transition-colors whitespace-nowrap min-h-[44px]"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          {best ? 'إعادة الكويز' : 'ابدأ كويز صح وغلط'}
-                        </button>
+                        {draft ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startQuiz(diff, 'fresh')}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap min-h-[44px]"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              إعادة من البداية
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startQuiz(diff, 'resume')}
+                              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap min-h-[44px]"
+                            >
+                              <Play className="h-4 w-4" />
+                              استكمال الكويز
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => startQuiz(diff, 'prompt')}
+                            className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 transition-colors whitespace-nowrap min-h-[44px]"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            {best ? 'إعادة الكويز' : 'ابدأ كويز صح وغلط'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
