@@ -16,7 +16,7 @@ export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
   const [open, setOpen] = useState(false);
 
   const defaultMessage = encodeURIComponent(
-    'السلام عليكم بشمهندس إسلام، أحتاج دعماً بخصوص منصة الفرقة الأولى بمعهد أوسيم.'
+    'السلام عليكم إسلام، أتواصل معك بخصوص منصة أكاديمية أوسيم (الفرقة الأولى)، لدي استفسار أو ملاحظة.'
   );
   const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${defaultMessage}`;
 
