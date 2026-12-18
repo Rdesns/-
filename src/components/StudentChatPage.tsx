@@ -20,6 +20,7 @@ import {
   MessageCircle,
   Send,
   Shield,
+  SmilePlus,
   Trash2,
   Users,
   X,
@@ -36,6 +37,8 @@ import { formatArabicTimeOnly, timestampToMs } from '../lib/formatters';
 import {
   ChatChannel,
   ChatMessageRecord,
+  ChatReactionEmoji,
+  ChatReactionRecord,
   ChatReadStateRecord,
   StudentProfile,
 } from '../types';
@@ -136,6 +139,8 @@ function formatArabicViews(count: number): string {
   return `${count} مشاهدة`;
 }
 
+const REACTION_EMOJIS: ChatReactionEmoji[] = ['👍', '❤️', '😂', '😮', '😢', '🙏', '👏'];
+
 export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   student,
   isAdminUser,
@@ -155,6 +160,9 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [readStatesByUid, setReadStatesByUid] = useState<Record<string, number>>({});
+  const [reactionsByMsg, setReactionsByMsg] = useState<Record<string, ChatReactionRecord[]>>({});
+  const [openPickerMsgId, setOpenPickerMsgId] = useState<string | null>(null);
+  const [reactingMsgId, setReactingMsgId] = useState<string | null>(null);
   const [isTabVisible, setIsTabVisible] = useState<boolean>(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
   );
@@ -172,6 +180,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
     setLoading(true);
     setLoadError('');
     setReplyTarget(null);
+    setOpenPickerMsgId(null);
     setShowScrollBottom(false);
 
     const chatQuery = query(
@@ -250,6 +259,54 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   }, [activeChannel]);
 
   useEffect(() => {
+    setReactionsByMsg({});
+    const reactQuery = query(
+      collection(db, 'chatReactions'),
+      where('channel', '==', activeChannel),
+      limit(500)
+    );
+
+    const unsub = onSnapshot(
+      reactQuery,
+      (snap) => {
+        const grouped: Record<string, ChatReactionRecord[]> = {};
+        snap.docs.forEach((d) => {
+          const rec = d.data() as ChatReactionRecord;
+          if (!rec.messageId || !rec.emoji || !rec.reactorUid) return;
+          if (!grouped[rec.messageId]) grouped[rec.messageId] = [];
+          grouped[rec.messageId].push(rec);
+        });
+        setReactionsByMsg(grouped);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, `chatReactions/${activeChannel}`);
+      }
+    );
+
+    return unsub;
+  }, [activeChannel]);
+
+  useEffect(() => {
+    if (!openPickerMsgId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-reaction-picker]') || target?.closest('[data-reaction-trigger]')) {
+        return;
+      }
+      setOpenPickerMsgId(null);
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPickerMsgId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [openPickerMsgId]);
+
+  useEffect(() => {
     if (loading || !isTabVisible || messages.length === 0) return;
 
     let latestMsgMs = 0;
@@ -314,8 +371,50 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
 
   const selectReplyTarget = (msg: ChatMessageRecord) => {
     if (isInputBlockedForStudent) return;
+    setOpenPickerMsgId(null);
     setReplyTarget(msg);
     inputRef.current?.focus();
+  };
+
+  const handleToggleReaction = async (msg: ChatMessageRecord, emoji: ChatReactionEmoji) => {
+    if (isInputBlockedForStudent) return;
+    setOpenPickerMsgId(null);
+    setSendError('');
+
+    const reactionId = `${msg.id}_${student.uid}`;
+    if (reactionId.length > 128) return;
+    const path = `chatReactions/${reactionId}`;
+    const existing = reactionsByMsg[msg.id]?.find((r) => r.reactorUid === student.uid);
+
+    const rawName = (student.fullName || 'طالب المنصة').trim();
+    const safeName = (rawName.length >= 2 ? rawName : 'طالب المنصة').slice(
+      0,
+      FIELD_LIMITS.FULL_NAME_MAX
+    );
+
+    setReactingMsgId(msg.id);
+    try {
+      if (existing && existing.emoji === emoji) {
+        await deleteDoc(doc(db, 'chatReactions', reactionId));
+      } else {
+        await setDoc(doc(db, 'chatReactions', reactionId), {
+          id: reactionId,
+          channel: msg.channel,
+          messageId: msg.id,
+          reactorUid: student.uid,
+          reactorName: safeName,
+          emoji,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      logFirestoreError(err, OperationType.WRITE, path);
+      setSendError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر حفظ التفاعل على الرسالة.')
+      );
+    } finally {
+      setReactingMsgId((prev) => (prev === msg.id ? null : prev));
+    }
   };
 
   const handleSend = async (e?: React.FormEvent) => {
@@ -580,6 +679,19 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                   }
                 }
 
+                const msgReactions = reactionsByMsg[m.id] || [];
+                const myReaction = msgReactions.find((r) => r.reactorUid === student.uid);
+                const groupedReactions = REACTION_EMOJIS.map((emoji) => {
+                  const list = msgReactions.filter((r) => r.emoji === emoji);
+                  return {
+                    emoji,
+                    count: list.length,
+                    names: list.map((r) => r.reactorName),
+                    isMineSelected: list.some((r) => r.reactorUid === student.uid),
+                  };
+                }).filter((item) => item.count > 0);
+                const isPickerOpen = openPickerMsgId === m.id;
+
                 return (
                   <React.Fragment key={m.id}>
                     {showDayDivider && (
@@ -599,7 +711,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                       <div
                         onDoubleClick={() => selectReplyTarget(m)}
                         title="اضغط مرتين للرد السريع"
-                        className={`group relative max-w-[90%] sm:max-w-[78%] rounded-2xl px-4 py-2.5 shadow-xs transition-all ${
+                        className={`group relative max-w-[90%] sm:max-w-[78%] rounded-2xl px-4 py-2.5 shadow-xs transition-all anim-chat-msg ${
                           isMine
                             ? 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 rounded-tr-xs'
                             : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 rounded-tl-xs'
@@ -647,9 +759,82 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                           {m.text}
                         </p>
 
-                        {/* Bottom Bar: Reply/Delete Actions + WhatsApp Time & Checkmarks */}
+                        {/* Grouped Emoji Reactions Row */}
+                        {groupedReactions.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {groupedReactions.map((item) => (
+                              <button
+                                key={item.emoji}
+                                type="button"
+                                disabled={isInputBlockedForStudent || reactingMsgId === m.id}
+                                onClick={() => void handleToggleReaction(m, item.emoji)}
+                                title={item.names.join('، ')}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold transition-all active:scale-95 anim-reaction-chip ${
+                                  item.isMineSelected
+                                    ? 'border-[#00a884] bg-[#00a884]/15 text-[#008069] dark:text-emerald-300'
+                                    : isMine
+                                      ? 'border-emerald-700/15 bg-black/5 dark:bg-black/20 text-slate-700 dark:text-slate-200 hover:bg-black/10'
+                                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#182229] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#111b21]'
+                                } disabled:cursor-default`}
+                              >
+                                <span>{item.emoji}</span>
+                                <span className="font-mono-num text-[11px]">{item.count}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Floating Reaction Picker */}
+                        {isPickerOpen && !isInputBlockedForStudent && (
+                          <div
+                            data-reaction-picker
+                            className={`absolute bottom-10 ${
+                              isMine ? 'right-2' : 'left-2'
+                            } z-20 flex items-center gap-1 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#233138] px-2 py-1.5 shadow-lg anim-reaction-bar`}
+                          >
+                            {REACTION_EMOJIS.map((emoji) => {
+                              const selected = myReaction?.emoji === emoji;
+                              return (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  disabled={reactingMsgId === m.id}
+                                  onClick={() => void handleToggleReaction(m, emoji)}
+                                  className={`flex h-8 w-8 items-center justify-center rounded-xl text-base transition-transform hover:scale-115 ${
+                                    selected
+                                      ? 'bg-[#00a884]/20 ring-1 ring-[#00a884]'
+                                      : 'hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                                  }`}
+                                  aria-label={`تفاعل ${emoji}`}
+                                >
+                                  {emoji}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Bottom Bar: Reply/Reaction/Delete Actions + Views, Time & Checkmarks */}
                         <div className="mt-1 flex items-center justify-between gap-4 pt-0.5">
                           <div className="flex items-center gap-2.5 text-[11px]">
+                            {!isInputBlockedForStudent && (
+                              <button
+                                type="button"
+                                data-reaction-trigger
+                                onClick={() =>
+                                  setOpenPickerMsgId((prev) => (prev === m.id ? null : m.id))
+                                }
+                                className={`inline-flex items-center gap-1 font-bold hover:underline ${
+                                  myReaction
+                                    ? 'text-[#008069] dark:text-emerald-300'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
+                                title="تفاعل على الرسالة"
+                              >
+                                <SmilePlus className="h-3.5 w-3.5" />
+                                تفاعل
+                              </button>
+                            )}
                             {!isInputBlockedForStudent && (
                               <button
                                 type="button"
@@ -789,7 +974,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
                 <button
                   type="submit"
                   disabled={sending || !text.trim()}
-                  className="inline-flex h-11 w-11 sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-full sm:rounded-2xl bg-[#00a884] sm:px-4 text-xs sm:text-sm font-bold text-white hover:bg-[#008f72] disabled:opacity-50 transition-colors shadow-xs"
+                  className="inline-flex h-11 w-11 sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-full sm:rounded-2xl bg-[#00a884] sm:px-4 text-xs sm:text-sm font-bold text-white hover:bg-[#008f72] disabled:opacity-50 active:scale-95 transition-all shadow-xs"
                   aria-label="إرسال الرسالة"
                 >
                   <Send className="h-4 w-4" />

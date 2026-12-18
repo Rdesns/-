@@ -378,13 +378,13 @@ export const VideoPlayerModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-sm p-2.5 sm:p-4 md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-sm p-2.5 sm:p-4 md:p-6 overflow-y-auto anim-backdrop"
       role="dialog"
       aria-modal="true"
     >
       <div
         ref={playerShellRef}
-        className={`w-full max-w-5xl rounded-2xl border border-slate-800 bg-[#0F172A] text-white shadow-2xl overflow-hidden flex flex-col ${
+        className={`w-full max-w-5xl rounded-2xl border border-slate-800 bg-[#0F172A] text-white shadow-2xl overflow-hidden flex flex-col anim-modal-pop ${
           isFullscreen ? 'h-full max-w-none rounded-none border-0' : 'max-h-[92vh]'
         }`}
       >

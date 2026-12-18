@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import {
   Award,
+  Bell,
   BookOpen,
   ChevronLeft,
   Film,
@@ -32,6 +33,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AuthGate } from './components/AuthGate';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NotificationsPage } from './components/NotificationsPage';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentChatPage } from './components/StudentChatPage';
@@ -52,9 +54,13 @@ import {
   logFirestoreError,
   OperationType,
 } from './lib/firebase';
+import { timestampToMs } from './lib/formatters';
 import {
+  ChatChannel,
+  ChatMessageRecord,
   ChatSettingsRecord,
   ExamConfigRecord,
+  PlatformNotificationRecord,
   QuizResultRecord,
   StudentProfile,
   StudyMaterial,
@@ -63,7 +69,50 @@ import {
   VideoLecture,
 } from './types';
 
-type PageView = 'home' | 'course' | 'videos' | 'grades' | 'chat' | 'support' | 'admin';
+const ALL_CHAT_CHANNELS: ChatChannel[] = [
+  'general',
+  'mis',
+  'admin',
+  'law',
+  'economics',
+  'accounting',
+  'management',
+  'english1',
+];
+
+function readStoredIdSet(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set();
+}
+
+function writeStoredIdSet(key: string, ids: Set<string>, cap = 250): void {
+  try {
+    const arr = Array.from(ids);
+    const trimmed = arr.length > cap ? arr.slice(arr.length - cap) : arr;
+    localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+type PageView =
+  | 'home'
+  | 'course'
+  | 'videos'
+  | 'grades'
+  | 'chat'
+  | 'notifications'
+  | 'support'
+  | 'admin';
 
 function getOrCreateTabSessionId(): string {
   const storageKey = 'awsim_tab_session_id';
@@ -108,6 +157,8 @@ function getCurrentPageLabel(page: PageView, subjectId: SubjectId): string {
       return 'درجاتي وحسابي';
     case 'chat':
       return 'محادثة الطلاب';
+    case 'notifications':
+      return 'الإشعارات';
     case 'support':
       return 'تواصل مع الدعم';
     case 'admin':
@@ -149,6 +200,13 @@ function MainApp() {
   const [adminMaterialSubject, setAdminMaterialSubject] = useState<SubjectId>('law');
   const [announcement, setAnnouncement] = useState<{ message: string; active: boolean } | null>(null);
   const [chatSettings, setChatSettings] = useState<ChatSettingsRecord | null>(null);
+  const [notifications, setNotifications] = useState<PlatformNotificationRecord[]>([]);
+  const [seenNotifIds, setSeenNotifIds] = useState<Set<string>>(() => new Set());
+  const [visitUnreadNotifIds, setVisitUnreadNotifIds] = useState<Set<string>>(() => new Set());
+  const [chatMessagesMeta, setChatMessagesMeta] = useState<
+    { id: string; senderUid: string; createdAtMs: number }[]
+  >([]);
+  const [seenChatIds, setSeenChatIds] = useState<Set<string>>(() => new Set());
   const [isAdminUser, setIsAdminUser] = useState(false);
 
   useEffect(() => {
@@ -280,6 +338,11 @@ function MainApp() {
         setVideos([]);
         setMaterials([]);
         setExamConfigs({});
+        setNotifications([]);
+        setSeenNotifIds(new Set());
+        setVisitUnreadNotifIds(new Set());
+        setChatMessagesMeta([]);
+        setSeenChatIds(new Set());
         setProfileLoadError('');
         setPage('home');
       }
@@ -454,14 +517,154 @@ function MainApp() {
       }
     );
 
+    const notificationsQuery = query(
+      collection(db, 'notifications'),
+      where('department', 'in', ['all', 'mis', 'admin']),
+      limit(60)
+    );
+    const unsubNotifications = onSnapshot(
+      notificationsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as PlatformNotificationRecord);
+        list.sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
+        setNotifications(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'notifications');
+      }
+    );
+
+    const chatMessagesQuery = query(
+      collection(db, 'chatMessages'),
+      where('channel', 'in', ALL_CHAT_CHANNELS),
+      limit(250)
+    );
+    const unsubChatBadge = onSnapshot(
+      chatMessagesQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const data = d.data() as ChatMessageRecord;
+          return {
+            id: data.id || d.id,
+            senderUid: data.senderUid || '',
+            createdAtMs: timestampToMs(data.createdAt),
+          };
+        });
+        setChatMessagesMeta(list);
+
+        const initKey = `awsim_chat_seen_init_${currentUid}`;
+        const idsKey = `awsim_seen_chat_ids_${currentUid}`;
+        try {
+          if (!localStorage.getItem(initKey)) {
+            const cutoff = Date.now() - 30 * 60_000;
+            const initialSeen = new Set<string>();
+            list.forEach((m) => {
+              if (m.senderUid === currentUid || (m.createdAtMs > 0 && m.createdAtMs < cutoff)) {
+                initialSeen.add(m.id);
+              }
+            });
+            writeStoredIdSet(idsKey, initialSeen, 400);
+            localStorage.setItem(initKey, '1');
+            setSeenChatIds(initialSeen);
+          }
+        } catch {
+          // ignore storage errors
+        }
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'chatMessages/badge');
+      }
+    );
+
     return () => {
       unsubResults();
       unsubVideos();
       unsubMaterials();
       unsubExamConfigs();
       unsubSupport();
+      unsubNotifications();
+      unsubChatBadge();
     };
   }, [authReady, currentUid, hasStudentProfile]);
+
+  useEffect(() => {
+    if (!currentUid) {
+      setSeenNotifIds(new Set());
+      setSeenChatIds(new Set());
+      return;
+    }
+    setSeenNotifIds(readStoredIdSet(`awsim_seen_notif_ids_${currentUid}`));
+    setSeenChatIds(readStoredIdSet(`awsim_seen_chat_ids_${currentUid}`));
+  }, [currentUid]);
+
+  const markAllNotificationsRead = useCallback(() => {
+    if (!currentUid) return;
+    setSeenNotifIds((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      notifications.forEach((n) => {
+        if (!next.has(n.id)) {
+          next.add(n.id);
+          changed = true;
+        }
+      });
+      if (changed) {
+        writeStoredIdSet(`awsim_seen_notif_ids_${currentUid}`, next, 200);
+      }
+      return changed ? next : prev;
+    });
+    setVisitUnreadNotifIds(new Set());
+  }, [currentUid, notifications]);
+
+  const markAllChatsRead = useCallback(() => {
+    if (!currentUid || chatMessagesMeta.length === 0) return;
+    setSeenChatIds((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      chatMessagesMeta.forEach((m) => {
+        if (!next.has(m.id)) {
+          next.add(m.id);
+          changed = true;
+        }
+      });
+      if (changed) {
+        writeStoredIdSet(`awsim_seen_chat_ids_${currentUid}`, next, 400);
+        try {
+          localStorage.setItem(`awsim_chat_seen_init_${currentUid}`, '1');
+        } catch {
+          // ignore
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [currentUid, chatMessagesMeta]);
+
+  useEffect(() => {
+    if (page === 'chat' && currentUid && chatMessagesMeta.length > 0) {
+      markAllChatsRead();
+    }
+  }, [page, currentUid, chatMessagesMeta, markAllChatsRead]);
+
+  useEffect(() => {
+    if (page === 'notifications' && currentUid && notifications.length > 0) {
+      const unseenNow = notifications.filter((n) => !seenNotifIds.has(n.id)).map((n) => n.id);
+      if (unseenNow.length > 0) {
+        setVisitUnreadNotifIds((prev) => {
+          const next = new Set(prev);
+          unseenNow.forEach((id) => next.add(id));
+          return next;
+        });
+        setSeenNotifIds((prev) => {
+          const next = new Set(prev);
+          notifications.forEach((n) => next.add(n.id));
+          writeStoredIdSet(`awsim_seen_notif_ids_${currentUid}`, next, 200);
+          return next;
+        });
+      }
+    } else if (page !== 'notifications' && visitUnreadNotifIds.size > 0) {
+      setVisitUnreadNotifIds(new Set());
+    }
+  }, [page, currentUid, notifications, seenNotifIds, visitUnreadNotifIds.size]);
 
   const studentDept = studentProfile?.department ?? null;
   const studentDisplayName = studentProfile?.fullName ?? '';
@@ -624,6 +827,37 @@ function MainApp() {
     .filter((v) => v.department === 'all' || v.department === studentProfile.department)
     .sort((a, b) => a.lectureOrder - b.lectureOrder);
 
+  const studentVisibleNotifications = isAdminUser
+    ? notifications
+    : notifications.filter(
+        (n) => n.department === 'all' || n.department === studentProfile.department
+      );
+
+  const unreadNotifCount = studentVisibleNotifications.filter(
+    (n) => !seenNotifIds.has(n.id)
+  ).length;
+
+  const unreadChatCount = chatMessagesMeta.filter(
+    (m) => m.senderUid !== currentUid && !seenChatIds.has(m.id)
+  ).length;
+
+  const handleNavigateNotification = (notif: PlatformNotificationRecord) => {
+    markAllNotificationsRead();
+    if (notif.subjectId !== 'all') {
+      if (notif.targetPage === 'videos') {
+        navigateTo('videos');
+      } else {
+        openCourse(notif.subjectId);
+      }
+      return;
+    }
+    if (notif.targetPage === 'videos') {
+      navigateTo('videos');
+    } else {
+      navigateTo('home');
+    }
+  };
+
   return (
     <div
       className={`min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
@@ -686,13 +920,18 @@ function MainApp() {
             </button>
             <button
               onClick={() => navigateTo('chat')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
                 page === 'chat'
                   ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              محادثة الطلاب
+              <span>محادثة الطلاب</span>
+              {unreadChatCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono-num text-[10px] font-extrabold text-white">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => navigateTo('admin')}
@@ -718,6 +957,28 @@ function MainApp() {
               <span className="hidden sm:inline">مشاركة للدفعة</span>
             </button>
             <PWAInstallButton />
+            <button
+              onClick={() => navigateTo('notifications')}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+                page === 'notifications'
+                  ? 'border-[#0F2A5F] bg-[#0F2A5F] text-white dark:border-blue-500 dark:bg-blue-600'
+                  : unreadNotifCount > 0
+                  ? 'border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60'
+                  : 'border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              aria-label="صفحة الإشعارات"
+              title="الإشعارات والتحديثات"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNotifCount > 0 && (
+                <>
+                  <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-red-500 opacity-75 animate-ping" />
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono-num text-[10px] font-extrabold text-white shadow-sm">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </span>
+                </>
+              )}
+            </button>
             <button
               onClick={() => setDarkMode((d) => !d)}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
@@ -759,6 +1020,10 @@ function MainApp() {
             : 'max-w-7xl px-3.5 py-5 sm:px-6 md:px-8 md:py-8'
         }`}
       >
+        <div
+          key={page === 'course' ? `course-${selectedSubjectId}` : page}
+          className="anim-page-enter"
+        >
         {page === 'home' && (
           <div className="space-y-8">
             {/* Academic Hero Split */}
@@ -869,7 +1134,7 @@ function MainApp() {
                     <button
                       key={course.id}
                       onClick={() => openCourse(course.id)}
-                      className="group text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm hover:border-[#0F2A5F] dark:hover:border-blue-500 transition-all flex flex-col justify-between"
+                      className="group text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm hover:border-[#0F2A5F] dark:hover:border-blue-500 hover:shadow-md anim-card-interactive flex flex-col justify-between"
                     >
                       <div>
                         <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
@@ -895,7 +1160,7 @@ function MainApp() {
                         </span>
                         <span className="inline-flex items-center gap-1 font-bold text-[#0F2A5F] dark:text-blue-400 shrink-0">
                           {bestPercent !== null ? `أعلى درجة ${bestPercent}%` : 'دخول المادة'}
-                          <ChevronLeft className="h-4 w-4" />
+                          <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-1" />
                         </span>
                       </div>
                     </button>
@@ -956,6 +1221,18 @@ function MainApp() {
           />
         )}
 
+        {page === 'notifications' && (
+          <NotificationsPage
+            notifications={notifications}
+            unreadIds={visitUnreadNotifIds}
+            student={studentProfile}
+            isAdminUser={isAdminUser}
+            firebaseUid={firebaseUser.uid}
+            onMarkAllRead={markAllNotificationsRead}
+            onNavigateNotification={handleNavigateNotification}
+          />
+        )}
+
         {page === 'support' && (
           <SupportPage student={studentProfile} messages={supportMessages} />
         )}
@@ -965,6 +1242,7 @@ function MainApp() {
             firebaseUser={firebaseUser}
             videos={videos}
             materials={materials}
+            notifications={notifications}
             examConfigs={examConfigs}
             chatLocked={Boolean(chatSettings?.locked)}
             chatLockedMessage={chatSettings?.lockedMessage || ''}
@@ -976,6 +1254,7 @@ function MainApp() {
             onOpenShare={() => setShowShareModal(true)}
           />
         )}
+        </div>
       </main>
 
       {/* Quiet Footer (hidden on full-height chat screen to maximize chat viewport) */}
@@ -1028,13 +1307,23 @@ function MainApp() {
 
           <button
             onClick={() => navigateTo('chat')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'chat'
                 ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <MessageSquare className="h-5 w-5" />
+            <div className="relative">
+              <MessageSquare className="h-5 w-5" />
+              {unreadChatCount > 0 && (
+                <>
+                  <span className="absolute -top-1.5 -right-2 h-4 w-4 rounded-full bg-emerald-500 opacity-75 animate-ping" />
+                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono-num text-[10px] font-extrabold text-white shadow-sm">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                </>
+              )}
+            </div>
             <span className="text-[11px]">المحادثة</span>
           </button>
 
@@ -1055,14 +1344,14 @@ function MainApp() {
       {/* Slide-Over 3-Line Navigation Drawer */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex justify-start bg-slate-950/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex justify-start bg-slate-950/60 backdrop-blur-xs anim-backdrop"
           onClick={() => setDrawerOpen(false)}
           role="dialog"
           aria-modal="true"
           aria-label="قائمة التنقل الرئيسية"
         >
           <aside
-            className="flex h-full w-80 max-w-[85vw] flex-col border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-2xl"
+            className="flex h-full w-80 max-w-[85vw] flex-col border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-2xl anim-drawer-rtl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}
@@ -1129,14 +1418,39 @@ function MainApp() {
                 </button>
                 <button
                   onClick={() => navigateTo('chat')}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'chat'
                       ? 'bg-[#0F2A5F] text-white'
                       : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
                   }`}
                 >
-                  <MessageSquare className="h-4 w-4 shrink-0" />
-                  <span>محادثة الطلاب المباشرة</span>
+                  <span className="flex items-center gap-3">
+                    <MessageSquare className="h-4 w-4 shrink-0" />
+                    <span>محادثة الطلاب المباشرة</span>
+                  </span>
+                  {unreadChatCount > 0 && (
+                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
+                      {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => navigateTo('notifications')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'notifications'
+                      ? 'bg-[#0F2A5F] text-white'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Bell className="h-4 w-4 shrink-0" />
+                    <span>صفحة الإشعارات</span>
+                  </span>
+                  {unreadNotifCount > 0 && (
+                    <span className="rounded-full bg-red-600 px-2 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
+                      {unreadNotifCount}
+                    </span>
+                  )}
                 </button>
                 <button
                   onClick={() => navigateTo('admin')}

@@ -21,6 +21,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { publishPlatformNotification } from '../lib/notifications';
 import {
   ExamConfigRecord,
   QuizDifficulty,
@@ -361,6 +362,15 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
       setQuestionCount(cleanCount);
       setTimeLimitMinutes(cleanTime);
       const effectiveVisible = Math.min(cleanCount, cleanQuestions.length);
+      await publishPlatformNotification({
+        type: 'exam',
+        title: `تحديث اختبار: ${cleanTitle}`,
+        body: `تم تحديث ${DIFFICULTY_LABELS[selectedDifficulty]} في مادة ${COURSE_MAP[selectedSubject].name} (${effectiveVisible} سؤالاً · ${cleanTime} دقيقة).`,
+        subjectId: selectedSubject,
+        department: 'all',
+        targetPage: 'course',
+        createdByUid: firebaseUid,
+      });
       setSaveMessage(
         `تم حفظ وتحديث الاختبار فوراً لجميع الطلاب (${effectiveVisible} سؤالاً فعلياً من أصل ${cleanQuestions.length} في البنك).`
       );

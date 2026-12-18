@@ -196,3 +196,30 @@ export interface ChatReadStateRecord {
   lastReadMs: number;
   updatedAt?: unknown;
 }
+
+export type ChatReactionEmoji = '👍' | '❤️' | '😂' | '😮' | '😢' | '🙏' | '👏';
+
+export interface ChatReactionRecord {
+  id: string;
+  channel: ChatChannel;
+  messageId: string;
+  reactorUid: string;
+  reactorName: string;
+  emoji: ChatReactionEmoji;
+  updatedAt?: unknown;
+}
+
+export type NotificationType = 'video' | 'material' | 'exam' | 'announcement';
+export type NotificationTargetPage = 'home' | 'course' | 'videos';
+
+export interface PlatformNotificationRecord {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  subjectId: 'all' | SubjectId;
+  department: VideoDepartmentFilter;
+  targetPage: NotificationTargetPage;
+  createdByUid?: string;
+  createdAt?: unknown;
+}

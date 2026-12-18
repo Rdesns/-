@@ -12,10 +12,12 @@ import {
   serverTimestamp,
   setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   Award,
   BarChart3,
+  Bell,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -56,10 +58,13 @@ import {
 } from '../lib/firebase';
 import { formatArabicDateTime, timestampToMs } from '../lib/formatters';
 import { resolveImageDisplayUrl } from '../lib/mediaUrls';
+import { publishPlatformNotification } from '../lib/notifications';
 import {
   ActiveSessionRecord,
   DepartmentId,
   ExamConfigRecord,
+  NotificationType,
+  PlatformNotificationRecord,
   QuizDifficulty,
   QuizResultRecord,
   StudentProfile,
@@ -123,6 +128,7 @@ interface AdminDashboardProps {
   firebaseUser: User;
   videos: VideoLecture[];
   materials: StudyMaterial[];
+  notifications?: PlatformNotificationRecord[];
   examConfigs?: Record<string, ExamConfigRecord>;
   chatLocked?: boolean;
   chatLockedMessage?: string;
@@ -147,6 +153,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   firebaseUser,
   videos,
   materials,
+  notifications = [],
   examConfigs = {},
   chatLocked = false,
   chatLockedMessage = '',
@@ -216,12 +223,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [passcodeUpdateErr, setPasscodeUpdateErr] = useState('');
   const [updatingSharedPasscode, setUpdatingSharedPasscode] = useState(false);
 
-  // Announcement settings state
+  // Announcement & notifications management state
   const [announcementMsg, setAnnouncementMsg] = useState('');
   const [announcementActive, setAnnouncementActive] = useState(true);
   const [savingAnnouncement, setSavingAnnouncement] = useState(false);
   const [announcementSuccess, setAnnouncementSuccess] = useState('');
   const [announcementError, setAnnouncementError] = useState('');
+  const [deletingNotifId, setDeletingNotifId] = useState<string | null>(null);
+  const [confirmDeleteNotifId, setConfirmDeleteNotifId] = useState<string | null>(null);
+  const [confirmClearAllNotifs, setConfirmClearAllNotifs] = useState(false);
+  const [clearingAllNotifs, setClearingAllNotifs] = useState(false);
+  const [notifManageError, setNotifManageError] = useState('');
+  const [notifManageSuccess, setNotifManageSuccess] = useState('');
 
   const [loadingData, setLoadingData] = useState(false);
   const [adminDataError, setAdminDataError] = useState('');
@@ -409,6 +422,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         active: announcementActive,
         updatedAt: serverTimestamp(),
       });
+      if (announcementActive && cleanMsg.length >= 2) {
+        await publishPlatformNotification({
+          type: 'announcement',
+          title: 'تنبيه جديد من إدارة المنصة',
+          body: cleanMsg,
+          subjectId: 'all',
+          department: 'all',
+          targetPage: 'home',
+          createdByUid: firebaseUser.uid,
+        });
+      }
       setAnnouncementSuccess(
         announcementActive && cleanMsg
           ? 'تم حفظ وتفعيل شريط الإشعارات في المنصة بنجاح!'
@@ -419,6 +443,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setAnnouncementError(getFriendlyFirestoreErrorMessage(err, 'تعذر حفظ شريط الإشعارات.'));
     } finally {
       setSavingAnnouncement(false);
+    }
+  };
+
+  const handleDeleteAdminNotification = async (notifId: string) => {
+    setNotifManageError('');
+    setNotifManageSuccess('');
+    setDeletingNotifId(notifId);
+    const path = `notifications/${notifId}`;
+    try {
+      await deleteDoc(doc(db, 'notifications', notifId));
+      setConfirmDeleteNotifId(null);
+      setNotifManageSuccess('تم حذف الإشعار بنجاح من صفحة الإشعارات.');
+    } catch (err) {
+      logFirestoreError(err, OperationType.DELETE, path);
+      setNotifManageError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف الإشعار.'));
+    } finally {
+      setDeletingNotifId(null);
+    }
+  };
+
+  const handleClearAllNotifications = async () => {
+    if (notifications.length === 0) return;
+    setNotifManageError('');
+    setNotifManageSuccess('');
+    setClearingAllNotifs(true);
+    try {
+      const batch = writeBatch(db);
+      notifications.forEach((item) => {
+        batch.delete(doc(db, 'notifications', item.id));
+      });
+      await batch.commit();
+      setConfirmClearAllNotifs(false);
+      setNotifManageSuccess(`تم مسح جميع الإشعارات (${notifications.length}) بنجاح.`);
+    } catch (err) {
+      logFirestoreError(err, OperationType.DELETE, 'notifications/bulk');
+      setNotifManageError(getFriendlyFirestoreErrorMessage(err, 'تعذر حذف جميع الإشعارات.'));
+    } finally {
+      setClearingAllNotifs(false);
     }
   };
 
@@ -1205,6 +1267,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await publishPlatformNotification({
+        type: 'video',
+        title: `درس فيديو جديد: ${cleanTitle}`,
+        body: `تمت إضافة محاضرة جديدة في مادة ${COURSE_MAP[vidSubject].name}${cleanDesc ? ` — ${cleanDesc}` : ''}`,
+        subjectId: vidSubject,
+        department: vidDept,
+        targetPage: 'videos',
+        createdByUid: firebaseUser.uid,
+      });
       setVidTitle('');
       setVidDesc('');
       setVidUrl('');
@@ -1522,6 +1593,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setMatDesc('');
         setMatUrl('');
         setMatUploadStatus('');
+        await publishPlatformNotification({
+          type: 'material',
+          title: `ملفات وملخصات جديدة في ${COURSE_MAP[matSubject].name}`,
+          body: `تم رفع ونشر ${batchPublishedCount} ملفات جديدة داخل مادة ${COURSE_MAP[matSubject].name}.`,
+          subjectId: matSubject,
+          department: matDept,
+          targetPage: 'course',
+          createdByUid: firebaseUser.uid,
+        });
         setMatSuccess(
           `تم رفع ونشر ${files.length} ملفات بنجاح داخل مادة ${COURSE_MAP[matSubject].name}!`
         );
@@ -1571,6 +1651,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         createdByUid: firebaseUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      });
+      await publishPlatformNotification({
+        type: 'material',
+        title: `ملخص أو ملف جديد: ${cleanTitle}`,
+        body: `تمت إضافة ${matType === 'pdf' ? 'ملف PDF' : 'صورة ملخص'} في مادة ${COURSE_MAP[matSubject].name}${cleanDesc ? ` — ${cleanDesc}` : ''}`,
+        subjectId: matSubject,
+        department: matDept,
+        targetPage: 'course',
+        createdByUid: firebaseUser.uid,
       });
       setMatTitle('');
       setMatDesc('');
@@ -1930,8 +2019,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onClick={() => setActiveTab('announcement')}
             className="inline-flex items-center gap-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap"
           >
-            <Megaphone className="h-4 w-4" />
-            شريط الإشعارات
+            <Bell className="h-4 w-4" />
+            الإشعارات والشريط {notifications.length > 0 ? `(${notifications.length})` : ''}
           </button>
           <button
             onClick={jumpToPublishVideo}
@@ -2201,8 +2290,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               : 'text-slate-600 dark:text-slate-400'
           }`}
         >
-          <Megaphone className="h-4 w-4" />
-          شريط الإشعارات
+          <Bell className="h-4 w-4" />
+          الإشعارات والشريط ({notifications.length})
         </button>
       </div>
 
@@ -3465,66 +3554,213 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* TAB 6: ANNOUNCEMENT BANNER */}
+      {/* TAB 6: ANNOUNCEMENT BANNER & NOTIFICATIONS MANAGER */}
       {activeTab === 'announcement' && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
-          <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Megaphone className="h-5 w-5 text-amber-500" />
-              إدارة شريط الإشعارات والإعلانات في المنصة
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              اكتب إعلاناً هاماً لجميع الطلاب (مثل مواعيد المحاضرات، التنبيهات، الامتحانات)، وسيظهر شريط ملون في أعلى المنصة فوراً.
-            </p>
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-6">
+            <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Megaphone className="h-5 w-5 text-amber-500" />
+                إدارة شريط الإشعارات والإعلانات في المنصة
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                اكتب إعلاناً هاماً لجميع الطلاب (مثل مواعيد المحاضرات، التنبيهات، الامتحانات)، وسيظهر شريط ملون في أعلى المنصة فوراً.
+              </p>
+            </div>
+
+            <form onSubmit={handleSaveAnnouncement} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  نص الإشعار / الإعلان
+                </label>
+                <textarea
+                  rows={3}
+                  value={announcementMsg}
+                  onChange={(e) => setAnnouncementMsg(e.target.value)}
+                  placeholder="مثال: تنبيه هام: تم رفع امتحان الفاينل لمادة القانون الإداري وجاري رصد الدرجات..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 text-sm text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="announcementActiveToggle"
+                  checked={announcementActive}
+                  onChange={(e) => setAnnouncementActive(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0F2A5F] focus:ring-[#0F2A5F]"
+                />
+                <label htmlFor="announcementActiveToggle" className="text-sm font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  تفعيل وإظهار الشريط في المنصة لجميع الطلاب
+                </label>
+              </div>
+
+              {announcementError && (
+                <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
+                  {announcementError}
+                </p>
+              )}
+
+              {announcementSuccess && (
+                <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                  {announcementSuccess}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingAnnouncement}
+                className="rounded-xl bg-[#0F2A5F] px-6 py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+              >
+                {savingAnnouncement ? 'جاري الحفظ...' : 'حفظ ونشر الإشعار'}
+              </button>
+            </form>
           </div>
 
-          <form onSubmit={handleSaveAnnouncement} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                نص الإشعار / الإعلان
-              </label>
-              <textarea
-                rows={3}
-                value={announcementMsg}
-                onChange={(e) => setAnnouncementMsg(e.target.value)}
-                placeholder="مثال: تنبيه هام: تم رفع امتحان الفاينل لمادة القانون الإداري وجاري رصد الدرجات..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-4 text-sm text-slate-900 dark:text-white focus:border-[#0F2A5F] focus:outline-none"
-              />
+          {/* Published Platform Notifications List & Delete Controls */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Bell className="h-5 w-5 text-[#0F2A5F] dark:text-blue-400" />
+                  سجل الإشعارات المنشورة في صفحة الإشعارات ({notifications.length})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  يمكنك حذف أي إشعار فردياً أو مسح جميع الإشعارات القديمة من هنا مباشرة.
+                </p>
+              </div>
+
+              {notifications.length > 0 && (
+                <div>
+                  {confirmClearAllNotifs ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={clearingAllNotifs}
+                        onClick={() => void handleClearAllNotifications()}
+                        className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                      >
+                        {clearingAllNotifs ? 'جاري المسح...' : 'تأكيد مسح الكل'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAllNotifs(false)}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAllNotifs(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 px-4 py-2 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      مسح جميع الإشعارات
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                id="announcementActiveToggle"
-                checked={announcementActive}
-                onChange={(e) => setAnnouncementActive(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-[#0F2A5F] focus:ring-[#0F2A5F]"
-              />
-              <label htmlFor="announcementActiveToggle" className="text-sm font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
-                تفعيل وإظهار الشريط في المنصة لجميع الطلاب
-              </label>
-            </div>
-
-            {announcementError && (
+            {notifManageError && (
               <p className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
-                {announcementError}
+                {notifManageError}
               </p>
             )}
 
-            {announcementSuccess && (
+            {notifManageSuccess && (
               <p className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-3 text-xs font-medium text-emerald-800 dark:text-emerald-200">
-                {announcementSuccess}
+                {notifManageSuccess}
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={savingAnnouncement}
-              className="rounded-xl bg-[#0F2A5F] px-6 py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
-            >
-              {savingAnnouncement ? 'جاري الحفظ...' : 'حفظ ونشر الإشعار'}
-            </button>
-          </form>
+            {notifications.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                لا توجد إشعارات منشورة حالياً. عند إضافة درس فيديو أو ملف أو اختبار جديد سيظهر هنا تلقائياً.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {notifications.map((notif) => {
+                  const typeLabels: Record<NotificationType, string> = {
+                    video: 'فيديو شرح',
+                    material: 'ملخص / ملف',
+                    exam: 'تحديث اختبار',
+                    announcement: 'تنبيه إداري',
+                  };
+                  const courseName =
+                    notif.subjectId === 'all'
+                      ? 'عام لكل المواد'
+                      : COURSE_MAP[notif.subjectId]?.name || 'مادة دراسية';
+                  const deptLabel =
+                    notif.department === 'all'
+                      ? 'الشعبتين'
+                      : DEPARTMENT_LABELS[notif.department] || 'عام';
+
+                  return (
+                    <div
+                      key={notif.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-bold text-[#0F2A5F] dark:text-blue-400">
+                            {typeLabels[notif.type] || 'إشعار'}
+                          </span>
+                          <span>·</span>
+                          <span>{courseName}</span>
+                          <span>·</span>
+                          <span>{deptLabel}</span>
+                          <span>·</span>
+                          <span className="font-mono-num">{formatArabicDateTime(notif.createdAt)}</span>
+                        </div>
+                        <p className="text-sm font-extrabold text-slate-900 dark:text-white break-words">
+                          {notif.title}
+                        </p>
+                        {notif.body && (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 break-words">
+                            {notif.body}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="shrink-0">
+                        {confirmDeleteNotifId === notif.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingNotifId === notif.id}
+                              onClick={() => void handleDeleteAdminNotification(notif.id)}
+                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                            >
+                              {deletingNotifId === notif.id ? 'جاري الحذف...' : 'تأكيد الحذف'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteNotifId(null)}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteNotifId(notif.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            حذف
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

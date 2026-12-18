@@ -741,6 +741,108 @@
         }
       },
       "required": ["id", "channel", "viewerUid", "lastReadMs", "updatedAt"]
+    },
+    "ChatReaction": {
+      "title": "ChatReaction",
+      "description": "Per-user emoji reaction to a specific chat message.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["general", "mis", "admin", "law", "economics", "accounting", "management", "english1"]
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reactorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reactorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "emoji": {
+          "type": "string",
+          "enum": ["👍", "❤️", "😂", "😮", "😢", "🙏", "👏"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "channel", "messageId", "reactorUid", "reactorName", "emoji", "updatedAt"]
+    },
+    "PlatformNotification": {
+      "title": "PlatformNotification",
+      "description": "Platform-wide notification published automatically when admin adds new lectures, summaries, exams, or notices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["video", "material", "exam", "announcement"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["all", "law", "economics", "accounting", "management", "english1"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["all", "mis", "admin"]
+        },
+        "targetPage": {
+          "type": "string",
+          "enum": ["home", "course", "videos"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "body",
+        "subjectId",
+        "department",
+        "targetPage",
+        "createdByUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -799,6 +901,14 @@
     "/chatReadStates/{stateId}": {
       "schema": { "$ref": "#/entities/ChatReadState" },
       "description": "Per-user read watermark per chat channel used to compute message view counts."
+    },
+    "/chatReactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/ChatReaction" },
+      "description": "Real-time emoji reactions on student chat messages."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PlatformNotification" },
+      "description": "Platform notifications feed for newly published lessons, materials, exams, and announcements."
     }
   }
 }

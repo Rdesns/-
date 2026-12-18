@@ -310,6 +310,40 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: ChatReaction
+    function isValidChatReaction(data) {
+      return data.keys().hasAll(['id', 'channel', 'messageId', 'reactorUid', 'reactorName', 'emoji', 'updatedAt'])
+      && data.keys().hasOnly(['id', 'channel', 'messageId', 'reactorUid', 'reactorName', 'emoji', 'updatedAt'])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.channel in ['general', 'mis', 'admin', 'law', 'economics', 'accounting', 'management', 'english1']
+      && data.messageId is string && data.messageId.size() > 0 && data.messageId.size() <= 128 && data.messageId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.reactorUid is string && data.reactorUid.size() > 0 && data.reactorUid.size() <= 128 && data.reactorUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.reactorName is string && data.reactorName.size() >= 2 && data.reactorName.size() <= 100
+      && data.emoji in ['👍', '❤️', '😂', '😮', '😢', '🙏', '👏']
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PlatformNotification
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+        'id', 'type', 'title', 'body', 'subjectId',
+        'department', 'targetPage', 'createdByUid', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'type', 'title', 'body', 'subjectId',
+        'department', 'targetPage', 'createdByUid', 'createdAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.type in ['video', 'material', 'exam', 'announcement']
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+      && data.body is string && data.body.size() <= 500
+      && data.subjectId in ['all', 'law', 'economics', 'accounting', 'management', 'english1']
+      && data.department in ['all', 'mis', 'admin']
+      && data.targetPage in ['home', 'course', 'videos']
+      && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdAt is timestamp;
+    }
+
     match /students/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin() && resource.data.academicYear == 'first';
@@ -601,6 +635,49 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['lastReadMs', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(stateId);
+    }
+
+    match /chatReactions/{reactionId} {
+      allow get: if isSignedIn() && isValidId(reactionId);
+      allow list: if isSignedIn() && resource.data.channel in ['general', 'mis', 'admin', 'law', 'economics', 'accounting', 'management', 'english1'];
+      allow create: if isSignedIn()
+        && isValidId(reactionId)
+        && isValidChatReaction(incoming())
+        && incoming().id == reactionId
+        && incoming().reactorUid == request.auth.uid
+        && incoming().id == incoming().messageId + '_' + request.auth.uid
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/chatMessages/$(incoming().messageId))
+        && get(/databases/$(database)/documents/chatMessages/$(incoming().messageId)).data.channel == incoming().channel
+        && (isAdmin() || (exists(/databases/$(database)/documents/students/$(request.auth.uid)) && !isChatLocked()));
+      allow update: if isSignedIn()
+        && isValidId(reactionId)
+        && isValidChatReaction(incoming())
+        && incoming().id == existing().id
+        && incoming().channel == existing().channel
+        && incoming().messageId == existing().messageId
+        && incoming().reactorUid == existing().reactorUid
+        && incoming().reactorUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['emoji', 'reactorName', 'updatedAt'])
+        && (isAdmin() || !isChatLocked());
+      allow delete: if isValidId(reactionId) && (
+        isAdmin() ||
+        (isSignedIn() && resource.data.reactorUid == request.auth.uid && !isChatLocked())
+      );
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId);
+      allow list: if isSignedIn() && resource.data.department in ['all', 'mis', 'admin'];
+      allow create: if isAdmin()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(notificationId);
     }
   }
 }

@@ -178,7 +178,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
     return (
       <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 md:p-8 shadow-sm">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 md:p-8 shadow-sm anim-modal-pop">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-slate-100 dark:border-slate-800 pb-6">
             <div className="flex items-center gap-4">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0F2A5F] text-white shrink-0">
@@ -208,6 +208,21 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">النسبة المئوية</p>
               </div>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+              <div
+                className={`h-full rounded-full anim-bar-fill-rtl ${
+                  percentage >= 75
+                    ? 'bg-emerald-600 dark:bg-emerald-500'
+                    : percentage >= 50
+                      ? 'bg-[#0F2A5F] dark:bg-blue-500'
+                      : 'bg-amber-500'
+                }`}
+                style={{ width: `${percentage}%` }}
+              />
             </div>
           </div>
 
@@ -245,7 +260,7 @@ export const QuizRunner: React.FC<QuizRunnerProps> = ({
 
         {/* Appreciation Certificate on 100% Perfect Score */}
         {total > 0 && correct === total && (
-          <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm">
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm anim-page-enter">
             <CertificateCard
               certificate={{
                 id: savedResultId || undefined,

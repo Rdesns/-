@@ -31,7 +31,13 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { formatArabicDateTime, timestampToMs } from '../lib/formatters';
-import { ChatChannel, ChatMessageRecord, ChatReadStateRecord } from '../types';
+import {
+  ChatChannel,
+  ChatMessageRecord,
+  ChatReactionEmoji,
+  ChatReactionRecord,
+  ChatReadStateRecord,
+} from '../types';
 
 interface AdminChatModerationTabProps {
   firebaseUid: string;
@@ -82,6 +88,9 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
   const [bulkSuccess, setBulkSuccess] = useState('');
   const [readStatesByChannel, setReadStatesByChannel] = useState<
     Record<string, Record<string, number>>
+  >({});
+  const [reactionsByMsg, setReactionsByMsg] = useState<
+    Record<string, ChatReactionRecord[]>
   >({});
 
   useEffect(() => {
@@ -149,6 +158,31 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
       },
       (err) => {
         logFirestoreError(err, OperationType.LIST, 'chatReadStates');
+      }
+    );
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const reactQ = query(
+      collection(db, 'chatReactions'),
+      where('channel', 'in', ALL_CHANNELS),
+      limit(500)
+    );
+    const unsub = onSnapshot(
+      reactQ,
+      (snap) => {
+        const next: Record<string, ChatReactionRecord[]> = {};
+        snap.docs.forEach((d) => {
+          const rec = d.data() as ChatReactionRecord;
+          if (!rec.messageId || !rec.emoji) return;
+          if (!next[rec.messageId]) next[rec.messageId] = [];
+          next[rec.messageId].push(rec);
+        });
+        setReactionsByMsg(next);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'chatReactions');
       }
     );
     return unsub;
@@ -264,6 +298,33 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
         await readBatch.commit();
 
         if (readSnap.size < 200) break;
+      }
+
+      // Clean up reactions for cleared room(s)
+      while (true) {
+        const reactTargetQuery =
+          channelFilter === 'all'
+            ? query(
+                collection(db, 'chatReactions'),
+                where('channel', 'in', ALL_CHANNELS),
+                limit(200)
+              )
+            : query(
+                collection(db, 'chatReactions'),
+                where('channel', '==', channelFilter),
+                limit(200)
+              );
+
+        const reactSnap = await getDocs(reactTargetQuery);
+        if (reactSnap.empty) break;
+
+        const reactBatch = writeBatch(db);
+        reactSnap.docs.forEach((d) => {
+          reactBatch.delete(d.ref);
+        });
+        await reactBatch.commit();
+
+        if (reactSnap.size < 200) break;
       }
 
       setConfirmClearAll(false);
@@ -502,6 +563,13 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
                 }
               }
 
+              const msgReactions = reactionsByMsg[msg.id] || [];
+              const reactionCounts: Partial<Record<ChatReactionEmoji, number>> = {};
+              msgReactions.forEach((r) => {
+                reactionCounts[r.emoji] = (reactionCounts[r.emoji] || 0) + 1;
+              });
+              const reactionSummary = Object.entries(reactionCounts);
+
               return (
               <div
                 key={msg.id}
@@ -533,6 +601,20 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
                   <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words">
                     {msg.text}
                   </p>
+
+                  {reactionSummary.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {reactionSummary.map(([emoji, count]) => (
+                        <span
+                          key={emoji}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 font-mono-num text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                        >
+                          <span>{emoji}</span>
+                          <span>{count}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <button
