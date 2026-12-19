@@ -6,14 +6,26 @@ import {
   Edit3,
   FileUp,
   Layers,
+  Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { COURSE_MAP, COURSES, DIFFICULTY_LABELS } from '../data/subjects';
 import { getExamConfigId, QUIZ_DIFFICULTIES, sanitizeExamQuestions } from '../lib/examConfig';
+import {
+  buildDefaultUpdatedQuizBank,
+  getFullSubjectPool,
+  getSubjectTotalPoolCount,
+  getTotalPlatformBankCount,
+  replaceAllSubjectsQuestionsInFirestore,
+  replaceSingleLevelQuestionsInFirestore,
+  replaceSubjectQuestionsInFirestore,
+} from '../lib/questionBankRotator';
 import {
   db,
   FIELD_LIMITS,
@@ -73,12 +85,23 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [refreshMode, setRefreshMode] = useState<'none' | 'level' | 'subject' | 'all'>('none');
+  const [confirmRefreshMode, setConfirmRefreshMode] = useState<'none' | 'level' | 'subject' | 'all'>('none');
+  const [refreshProgress, setRefreshProgress] = useState<{ done: number; total: number; name: string } | null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [saveError, setSaveError] = useState('');
 
+  const totalPlatformBank = useMemo(() => getTotalPlatformBankCount(), []);
+  const subjectPoolTotal = useMemo(() => getSubjectTotalPoolCount(selectedSubject), [selectedSubject]);
+  const subjectMcqPoolCount = useMemo(() => getFullSubjectPool(selectedSubject, 'mcq').length, [selectedSubject]);
+  const subjectTfPoolCount = useMemo(() => getFullSubjectPool(selectedSubject, 'tf').length, [selectedSubject]);
+
   useEffect(() => {
     const sourceOverride = examConfigs[examId];
-    const sourceQuiz = COURSE_MAP[selectedSubject].quizzes[selectedDifficulty];
+    const sourceQuiz = buildDefaultUpdatedQuizBank(
+      selectedSubject,
+      COURSE_MAP[selectedSubject].quizzes[selectedDifficulty]
+    );
 
     if (sourceOverride) {
       setTitle(sourceOverride.title);
@@ -104,6 +127,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     setNewCorrectIdx(0);
     setEditingQuestionId(null);
     setConfirmReset(false);
+    setConfirmRefreshMode('none');
     setSaveMessage('');
     setSaveError('');
   }, [examId, selectedSubject, selectedDifficulty, examConfigs]);
@@ -204,27 +228,19 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     setSaveMessage('');
 
     const existingTexts = new Set(questions.map((q) => q.question.trim().toLowerCase()));
+    const fullPool = getFullSubjectPool(selectedSubject, isTrueFalseLevel ? 'tf' : 'mcq');
     const pool: QuizQuestion[] = [];
 
-    const candidateDifficulties: QuizDifficulty[] = isTrueFalseLevel
-      ? ['tf_small', 'tf_large']
-      : ['easy', 'medium', 'hard', 'final'];
-
-    for (const diff of candidateDifficulties) {
-      if (diff === selectedDifficulty) continue;
-      const otherConfig = examConfigs[getExamConfigId(selectedSubject, diff)];
-      const sourceList = otherConfig?.questions?.length
-        ? otherConfig.questions
-        : baseCourse.quizzes[diff].questions;
-      for (const candidate of sourceList) {
-        const key = candidate.question.trim().toLowerCase();
-        if (!existingTexts.has(key)) {
-          existingTexts.add(key);
-          pool.push({
-            ...candidate,
-            id: `q_pool_${diff}_${Date.now()}_${pool.length}`,
-          });
-        }
+    for (const candidate of fullPool) {
+      const key = candidate.question.trim().toLowerCase();
+      if (!existingTexts.has(key)) {
+        existingTexts.add(key);
+        pool.push({
+          ...candidate,
+          id: FIELD_LIMITS.ID_PATTERN.test(candidate.id)
+            ? candidate.id
+            : `q_pool_${Date.now()}_${pool.length}`,
+        });
       }
     }
 
@@ -233,13 +249,13 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     const toAdd = pool.slice(0, Math.min(remainingSpace, needed));
 
     if (toAdd.length === 0) {
-      setSaveError('جميع أسئلة هذه المادة مضافة بالفعل، يمكنك إضافة أسئلة جديدة يدوياً أو بالاستيراد النصي.');
+      setSaveError('جميع أسئلة بنك هذه المادة مضافة بالفعل، يمكنك إضافة أسئلة جديدة يدوياً أو بالاستيراد النصي.');
       return;
     }
 
     setQuestions((prev) => [...prev, ...toAdd]);
     setSaveMessage(
-      `تم جلب ${toAdd.length} سؤالاً إضافياً من مستويات المادة الأخرى! اضغط «حفظ ونشر التحديثات» لحفظها.`
+      `تم جلب ${toAdd.length} سؤالاً جديداً من بنك المادة (${fullPool.length} سؤالاً)! اضغط «حفظ ونشر التحديثات» لحفظها.`
     );
   };
 
@@ -401,6 +417,84 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     }
   };
 
+  const handleRefreshLevel = async () => {
+    setSaveError('');
+    setSaveMessage('');
+    setRefreshMode('level');
+    try {
+      const res = await replaceSingleLevelQuestionsInFirestore(
+        selectedSubject,
+        selectedDifficulty,
+        firebaseUid,
+        examConfigs,
+        questions
+      );
+      setQuestions(res.savedQuestions);
+      setQuestionCount(res.count);
+      setConfirmRefreshMode('none');
+      setSaveMessage(
+        `تم تحديث أسئلة «${DIFFICULTY_LABELS[selectedDifficulty]}» في ${baseCourse.name} فوراً (${res.newlyAddedCount} سؤالاً جديداً من أصل ${res.count}) وإرسال إشعار للطلاب.`
+      );
+    } catch (err) {
+      setSaveError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحديث أسئلة هذا المستوى حالياً.')
+      );
+    } finally {
+      setRefreshMode('none');
+    }
+  };
+
+  const handleRefreshSubject = async () => {
+    setSaveError('');
+    setSaveMessage('');
+    setRefreshMode('subject');
+    try {
+      const res = await replaceSubjectQuestionsInFirestore(
+        selectedSubject,
+        firebaseUid,
+        examConfigs,
+        { sendNotification: true }
+      );
+      setConfirmRefreshMode('none');
+      setSaveMessage(
+        `تم استبدال أسئلة مادة «${baseCourse.name}» بالكامل عبر جميع المستويات (${res.levelsUpdated} مستويات · ${res.totalQuestionsWritten} سؤالاً، منها ${res.distinctNewQuestions} سؤالاً جديداً مختلفاً) وإشعار الطلاب!`
+      );
+    } catch (err) {
+      setSaveError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحديث أسئلة هذه المادة حالياً.')
+      );
+    } finally {
+      setRefreshMode('none');
+    }
+  };
+
+  const handleRefreshAllSubjects = async () => {
+    setSaveError('');
+    setSaveMessage('');
+    setRefreshMode('all');
+    setRefreshProgress({ done: 0, total: COURSES.length, name: COURSES[0].name });
+    try {
+      const res = await replaceAllSubjectsQuestionsInFirestore(
+        firebaseUid,
+        examConfigs,
+        (done, total, name) => setRefreshProgress({ done, total, name })
+      );
+      setConfirmRefreshMode('none');
+      setSaveMessage(
+        `تم تحديث أسئلة جميع المواد (${res.totalSubjects} مواد · ${res.totalQuestionsWritten} سؤالاً فعالاً من بنك الـ ${totalPlatformBank} سؤال) وإرسال إشعار واحد للطلاب!`
+      );
+    } catch (err) {
+      setSaveError(
+        getFriendlyFirestoreErrorMessage(err, 'تعذر تحديث أسئلة جميع المواد حالياً.')
+      );
+    } finally {
+      setRefreshMode('none');
+      setRefreshProgress(null);
+    }
+  };
+
+  const isRefreshing = refreshMode !== 'none';
+
   const effectiveActiveCount = Math.min(
     Math.max(1, Math.min(100, Number(questionCount) || 1)),
     questions.length
@@ -408,6 +502,200 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
 
   return (
     <div className="space-y-6 min-w-0">
+      {/* Global Question Bank Refresh Card (1,000 Unique Questions) */}
+      <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/70 bg-gradient-to-l from-indigo-50 via-white to-blue-50 dark:from-indigo-950/35 dark:via-[#0F172A] dark:to-blue-950/25 p-4 sm:p-6 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              تحديث الأسئلة واستبدال القديمة بالجديدة
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
+              يضم بنك المنصة الآن{' '}
+              <strong className="font-mono-num text-[#0F2A5F] dark:text-blue-400">
+                {totalPlatformBank.toLocaleString('en-US')}
+              </strong>{' '}
+              سؤال فريد (200 سؤال لكل مادة). اضغط على أحد الأزرار بالأسفل لإزالة الأسئلة القديمة ووضع أسئلة جديدة ومختلفة بترتيب خيارات متوازن فوراً لجميع الطلاب:
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 rounded-xl border border-indigo-200/80 dark:border-indigo-800/70 bg-white/90 dark:bg-slate-900/70 px-4 py-2.5 shrink-0">
+            <div className="text-center">
+              <p className="font-mono-num text-lg font-extrabold text-indigo-700 dark:text-indigo-300">
+                {totalPlatformBank.toLocaleString('en-US')}
+              </p>
+              <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">إجمالي البنك</p>
+            </div>
+            <div className="h-8 w-px bg-slate-200 dark:bg-slate-700" />
+            <div className="text-center">
+              <p className="font-mono-num text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                {subjectPoolTotal}
+              </p>
+              <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                بنك {baseCourse.name}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+          {/* Action 1: Refresh Current Level */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                تحديث المستوى الحالي فقط
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {baseCourse.name} · {DIFFICULTY_LABELS[selectedDifficulty]}
+              </p>
+            </div>
+            {confirmRefreshMode === 'level' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => void handleRefreshLevel()}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {refreshMode === 'level' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    'تأكيد الاستبدال'
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => setConfirmRefreshMode('none')}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300"
+                >
+                  إلغاء
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => setConfirmRefreshMode('level')}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-2 text-xs font-bold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                تبديل أسئلة هذا المستوى
+              </button>
+            )}
+          </div>
+
+          {/* Action 2: Refresh Whole Selected Subject */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                تحديث مادة كاملة (6 مستويات)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {baseCourse.name} ({subjectMcqPoolCount} اختيار من متعدد · {subjectTfPoolCount} صح وغلط)
+              </p>
+            </div>
+            {confirmRefreshMode === 'subject' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => void handleRefreshSubject()}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82] disabled:opacity-50"
+                >
+                  {refreshMode === 'subject' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    'تأكيد تحديث المادة'
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => setConfirmRefreshMode('none')}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300"
+                >
+                  إلغاء
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => setConfirmRefreshMode('subject')}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82] transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                تحديث أسئلة {baseCourse.name}
+              </button>
+            )}
+          </div>
+
+          {/* Action 3: Refresh All 5 Subjects */}
+          <div className="rounded-xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/25 p-3.5 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                تحديث المنصة بالكامل (الـ 5 مواد)
+              </p>
+              <p className="text-[11px] text-amber-900/80 dark:text-amber-200/80 mt-0.5">
+                {refreshProgress
+                  ? `جاري تحديث ${refreshProgress.name} (${refreshProgress.done}/${refreshProgress.total})...`
+                  : 'استبدال الأسئلة القديمة بأسئلة جديدة في جميع المواد دفعة واحدة'}
+              </p>
+            </div>
+            {confirmRefreshMode === 'all' ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => void handleRefreshAllSubjects()}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {refreshMode === 'all' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>جاري التحديث...</span>
+                    </>
+                  ) : (
+                    'نعم، حدّث الـ 5 مواد'
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRefreshing}
+                  onClick={() => setConfirmRefreshMode('none')}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  إلغاء
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => setConfirmRefreshMode('all')}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white hover:bg-amber-700 transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                تحديث أسئلة جميع المواد
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(saveMessage || saveError) && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              saveError
+                ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+            }`}
+          >
+            {saveError || saveMessage}
+          </div>
+        )}
+      </div>
+
       {/* Selector & Header Card */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">

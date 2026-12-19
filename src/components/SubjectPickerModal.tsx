@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, ChevronLeft, X } from 'lucide-react';
-import { getCourseTotalQuestions } from '../lib/examConfig';
+import { getSubjectTotalPoolCount } from '../lib/questionBankRotator';
 import {
   ExamConfigRecord,
   QuizResultRecord,
@@ -19,7 +19,6 @@ interface SubjectPickerModalProps {
 
 export const SubjectPickerModal: React.FC<SubjectPickerModalProps> = ({
   courses,
-  examConfigs,
   studentResults,
   onSelectCourse,
   onClose,
@@ -90,7 +89,7 @@ export const SubjectPickerModal: React.FC<SubjectPickerModalProps> = ({
               courseResults.length > 0
                 ? Math.max(...courseResults.map((r) => r.percentage))
                 : null;
-            const totalQuestions = getCourseTotalQuestions(course, examConfigs);
+            const totalQuestions = getSubjectTotalPoolCount(course.id);
 
             return (
               <button

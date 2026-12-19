@@ -49,7 +49,12 @@ import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from './data/subjects';
-import { getCourseTotalQuestions, resolveCourseWithConfigs } from './lib/examConfig';
+import { resolveCourseWithConfigs } from './lib/examConfig';
+import {
+  buildDefaultUpdatedQuizBank,
+  getSubjectTotalPoolCount,
+  getTotalPlatformBankCount,
+} from './lib/questionBankRotator';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
@@ -833,7 +838,11 @@ function MainApp() {
   }
 
   const baseActiveCourse = COURSES.find((c) => c.id === selectedSubjectId) || COURSES[0];
-  const activeCourse = resolveCourseWithConfigs(baseActiveCourse, examConfigs);
+  const activeCourse = resolveCourseWithConfigs(
+    baseActiveCourse,
+    examConfigs,
+    buildDefaultUpdatedQuizBank
+  );
 
   const openCourse = (subjectId: SubjectId) => {
     setPendingQuizLaunch(null);
@@ -1183,9 +1192,9 @@ function MainApp() {
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">بنك الأسئلة المتدرج</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">بنك الأسئلة الشامل</p>
                 <p className="mt-2 font-mono-num text-2xl font-extrabold text-[#0F2A5F] dark:text-blue-400">
-                  {COURSES.reduce((sum, c) => sum + getCourseTotalQuestions(c, examConfigs), 0)} سؤال
+                  {getTotalPlatformBankCount().toLocaleString('en-US')} سؤال
                 </p>
               </div>
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
@@ -1252,7 +1261,7 @@ function MainApp() {
                       <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
                         <span className="text-slate-500 dark:text-slate-400">
                           {course.lessons.length} محاضرات · {course.summaries.length} ملخصات ·{' '}
-                          {getCourseTotalQuestions(course, examConfigs)} سؤالاً
+                          {getSubjectTotalPoolCount(course.id)} سؤالاً
                         </span>
                         <span className="inline-flex items-center gap-1 font-bold text-[#0F2A5F] dark:text-blue-400 shrink-0">
                           {bestPercent !== null ? `أعلى درجة ${bestPercent}%` : 'دخول المادة'}

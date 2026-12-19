@@ -118,33 +118,37 @@ export function resolveEffectiveQuiz(
 
 export function resolveCourseWithConfigs(
   course: SubjectCourse,
-  examConfigs: Record<string, ExamConfigRecord>
+  examConfigs: Record<string, ExamConfigRecord>,
+  defaultQuizResolver?: (subjectId: SubjectId, baseQuiz: QuizLevelBank) => QuizLevelBank
 ): SubjectCourse {
+  const resolveBase = (base: QuizLevelBank) =>
+    defaultQuizResolver ? defaultQuizResolver(course.id, base) : base;
+
   return {
     ...course,
     quizzes: {
       easy: resolveEffectiveQuiz(
-        course.quizzes.easy,
+        resolveBase(course.quizzes.easy),
         examConfigs[getExamConfigId(course.id, 'easy')]
       ),
       medium: resolveEffectiveQuiz(
-        course.quizzes.medium,
+        resolveBase(course.quizzes.medium),
         examConfigs[getExamConfigId(course.id, 'medium')]
       ),
       hard: resolveEffectiveQuiz(
-        course.quizzes.hard,
+        resolveBase(course.quizzes.hard),
         examConfigs[getExamConfigId(course.id, 'hard')]
       ),
       final: resolveEffectiveQuiz(
-        course.quizzes.final,
+        resolveBase(course.quizzes.final),
         examConfigs[getExamConfigId(course.id, 'final')]
       ),
       tf_small: resolveEffectiveQuiz(
-        course.quizzes.tf_small,
+        resolveBase(course.quizzes.tf_small),
         examConfigs[getExamConfigId(course.id, 'tf_small')]
       ),
       tf_large: resolveEffectiveQuiz(
-        course.quizzes.tf_large,
+        resolveBase(course.quizzes.tf_large),
         examConfigs[getExamConfigId(course.id, 'tf_large')]
       ),
     },
@@ -153,8 +157,9 @@ export function resolveCourseWithConfigs(
 
 export function getCourseTotalQuestions(
   course: SubjectCourse,
-  examConfigs: Record<string, ExamConfigRecord>
+  examConfigs: Record<string, ExamConfigRecord>,
+  defaultQuizResolver?: (subjectId: SubjectId, baseQuiz: QuizLevelBank) => QuizLevelBank
 ): number {
-  const resolved = resolveCourseWithConfigs(course, examConfigs);
+  const resolved = resolveCourseWithConfigs(course, examConfigs, defaultQuizResolver);
   return QUIZ_DIFFICULTIES.reduce((sum, diff) => sum + resolved.quizzes[diff].questions.length, 0);
 }
