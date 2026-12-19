@@ -1,7 +1,10 @@
 import { registerSW } from 'virtual:pwa-register';
 import { createRoot } from 'react-dom/client';
+import { initPWAInstallListener } from './hooks/usePWAInstall';
 import App from './App.tsx';
 import './index.css';
+
+initPWAInstallListener();
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);

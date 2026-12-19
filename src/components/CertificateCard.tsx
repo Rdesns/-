@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Award, CheckCircle2, Download, Share2, X } from 'lucide-react';
 import { DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
 import { DepartmentId, QuizDifficulty } from '../types';
@@ -455,23 +456,29 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
   onClose,
 }) => {
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto anim-backdrop"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="شهادة التقدير"
+      dir="rtl"
     >
       <div
-        className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 shadow-2xl space-y-4 my-auto"
+        className="w-full max-w-4xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 shadow-2xl space-y-4 my-auto anim-modal-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -495,6 +502,7 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({
 
         <CertificateCard certificate={certificate} compactHeader />
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
