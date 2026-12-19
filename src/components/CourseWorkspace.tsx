@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   Clock,
   Download,
-  ExternalLink,
   FileText,
   Image as ImageIcon,
   Lightbulb,
@@ -19,7 +18,6 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { DIFFICULTY_LABELS } from '../data/subjects';
 import { QUIZ_DIFFICULTIES } from '../lib/examConfig';
@@ -27,7 +25,6 @@ import { db, logFirestoreError, OperationType } from '../lib/firebase';
 import {
   resolveFileDownloadUrl,
   resolveImageDisplayUrl,
-  resolvePdfPreviewUrl,
 } from '../lib/mediaUrls';
 import {
   buildMistakesQuizBank,
@@ -53,6 +50,7 @@ import {
   VideoLecture,
 } from '../types';
 import { CertificateData, CertificateModal } from './CertificateCard';
+import { ImageFullPageViewer, PdfFullPageViewer } from './MediaViewerModal';
 import { MistakesReviewView } from './MistakesReviewView';
 import { QuizRunner, QuizStartMode } from './QuizRunner';
 
@@ -541,7 +539,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                               className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3.5 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap"
                             >
                               <Maximize2 className="h-3.5 w-3.5" />
-                              فتح داخل المنصة
+                              فتح بملء الصفحة
                             </button>
                             <a
                               href={resolveFileDownloadUrl(pdf.fileUrl)}
@@ -1015,96 +1013,28 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
           </div>
         </div>
       )}
-      {/* Image Lightbox Modal */}
+      {/* Full-Page Image Viewer */}
       {previewImage && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-4xl rounded-2xl border border-slate-800 bg-slate-900 text-white overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-5 py-3.5">
-              <div className="min-w-0">
-                <h3 className="truncate text-sm md:text-base font-bold">{previewImage.title}</h3>
-                {previewImage.description && (
-                  <p className="truncate text-xs text-slate-400">{previewImage.description}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={resolveFileDownloadUrl(previewImage.fileUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  حفظ الصورة
-                </a>
-                <button
-                  onClick={() => setPreviewImage(null)}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
-                  aria-label="إغلاق"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div className="max-h-[80vh] overflow-auto bg-black flex items-center justify-center p-2">
-              <img
-                src={resolveImageDisplayUrl(previewImage.fileUrl)}
-                alt={previewImage.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[76vh] w-auto object-contain rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
+        <ImageFullPageViewer
+          images={courseImages}
+          currentIndex={Math.max(
+            0,
+            courseImages.findIndex((img) => img.id === previewImage.id)
+          )}
+          onChangeIndex={(nextIdx) => {
+            const nextImg = courseImages[nextIdx];
+            if (nextImg) setPreviewImage(nextImg);
+          }}
+          onClose={() => setPreviewImage(null)}
+        />
       )}
 
-      {/* Embedded PDF Viewer Modal */}
+      {/* Full-Page PDF Viewer */}
       {previewPdf && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 md:p-6"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-5xl rounded-2xl border border-slate-800 bg-slate-900 text-white overflow-hidden shadow-2xl flex flex-col h-[86vh]">
-            <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-5 py-3.5 shrink-0">
-              <div className="min-w-0">
-                <h3 className="truncate text-sm md:text-base font-bold">{previewPdf.title}</h3>
-                {previewPdf.description && (
-                  <p className="truncate text-xs text-slate-400">{previewPdf.description}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={resolveFileDownloadUrl(previewPdf.fileUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  فتح/تحميل
-                </a>
-                <button
-                  onClick={() => setPreviewPdf(null)}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
-                  aria-label="إغلاق"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 bg-slate-950">
-              <iframe
-                src={resolvePdfPreviewUrl(previewPdf.fileUrl)}
-                title={previewPdf.title}
-                className="h-full w-full border-0"
-              />
-            </div>
-          </div>
-        </div>
+        <PdfFullPageViewer
+          material={previewPdf}
+          onClose={() => setPreviewPdf(null)}
+        />
       )}
       {/* Earned Appreciation Certificate Modal */}
       {selectedCertificate && (

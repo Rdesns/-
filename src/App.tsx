@@ -43,6 +43,7 @@ import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentChatPage } from './components/StudentChatPage';
 import { StudentGradesPage } from './components/StudentGradesPage';
 import { StudyWheelSection } from './components/StudyWheelSection';
+import { SubjectPickerModal } from './components/SubjectPickerModal';
 import { SupportPage } from './components/SupportPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
@@ -202,6 +203,7 @@ function MainApp() {
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showSubjectPicker, setShowSubjectPicker] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     | 'students'
@@ -1089,7 +1091,7 @@ function MainApp() {
 
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
-                    onClick={() => openCourse('law')}
+                    onClick={() => setShowSubjectPicker(true)}
                     className="inline-flex items-center gap-2 rounded-xl bg-[#0F2A5F] px-5 py-3 text-sm font-bold text-white hover:bg-[#173B82] transition-colors min-h-[44px]"
                   >
                     <BookOpen className="h-4 w-4" />
@@ -1649,6 +1651,17 @@ function MainApp() {
       {/* Share Platform with Batch Modal */}
       {showShareModal && (
         <SharePlatformModal onClose={() => setShowShareModal(false)} />
+      )}
+
+      {/* Subject Picker Modal triggered from Home "ابدأ المذاكرة الآن" */}
+      {showSubjectPicker && (
+        <SubjectPickerModal
+          courses={COURSES}
+          examConfigs={examConfigs}
+          studentResults={studentResults}
+          onSelectCourse={openCourse}
+          onClose={() => setShowSubjectPicker(false)}
+        />
       )}
 
       {/* Support + WhatsApp Floating Stack (hidden inside full-screen chat so it never covers the send box) */}
