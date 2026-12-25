@@ -1,13 +1,80 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function initResilientFirestore(): Firestore {
+  const databaseId = firebaseConfig.firestoreDatabaseId;
+  const baseSettings = {
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 20,
+    },
+    ignoreUndefinedProperties: true,
+  };
+
+  try {
+    const canUseIndexedDb =
+      typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+    return initializeFirestore(
+      app,
+      {
+        ...baseSettings,
+        localCache: canUseIndexedDb
+          ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+          : memoryLocalCache(),
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(app, databaseId);
+  }
+}
+
+export const db = initResilientFirestore();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export async function reconnectFirestore(): Promise<void> {
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore transient errors when network is still offline
+  }
+}
+
+let connectionTestRan = false;
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (connectionTestRan) return true;
+  connectionTestRan = true;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+      // Backend responded cleanly (rules denied the probe doc as expected)
+      return true;
+    }
+    if (msg.includes('the client is offline') || msg.includes('unavailable')) {
+      console.warn('Firestore backend temporarily unreachable; operating with local cache until reconnected.');
+    }
+    return false;
+  }
+}
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'eslam0155120@gmail.com';
 
@@ -28,11 +95,21 @@ export const FIELD_LIMITS = {
   MATERIAL_TITLE_MAX: 150,
   MATERIAL_DESC_MAX: 1000,
   MATERIAL_URL_MAX: 500,
+  BOOK_TITLE_MIN: 2,
+  BOOK_TITLE_MAX: 150,
+  BOOK_SUBJECT_MIN: 2,
+  BOOK_SUBJECT_MAX: 120,
+  BOOK_DESC_MAX: 1000,
+  BOOK_AUTHOR_MAX: 120,
+  BOOK_EDITION_MAX: 20,
+  BOOK_URL_MAX: 500,
   DURATION_MAX: 30,
   INSTRUCTOR_MAX: 100,
   EXAM_TITLE_MIN: 2,
   EXAM_TITLE_MAX: 150,
   EXAM_SUBTITLE_MAX: 300,
+  EXAM_INSTRUCTIONS_MAX: 500,
+  CURRICULUM_SUBJECT_ID_MAX: 80,
   EXAM_TIME_MIN: 1,
   EXAM_TIME_MAX: 240,
   EXAM_QUESTIONS_MIN: 1,

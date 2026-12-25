@@ -479,7 +479,7 @@ export const ENGLISH1_BANK_V2: Record<QuizDifficulty, QuizQuestion[]> = {
       question: 'The word "Mandatory" is synonymous with "Compulsory" and "Required".',
       options: ['صح', 'خطأ'],
       correctIndex: 0,
-      explanation: 'العبارة صحيحة؛ وتُستخدم كثيراً في النصوص القانونية والإدارية.',
+      explanation: 'العبارة صحيحة؛ وتُستخدم كثيراً في النصوص القانونية والإداريه.',
     },
     {
       id: 'eng2-tfl8',

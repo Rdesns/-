@@ -22,9 +22,9 @@ export const COURSE_MAP: Record<SubjectId, SubjectCourse> = {
 };
 
 export const DEPARTMENT_LABELS = {
-  mis: 'شعبة نظم معلومات إدارية',
-  admin: 'شعبة علوم إدارية',
-  all: 'الشعبتين معاً (نظم + علوم إدارية)',
+  mis: 'شعبة نظم معلومات الأعمال',
+  admin: 'شعبة علوم إداريه',
+  all: 'الشعبتين معاً (نظم أعمال + علوم إداريه)',
 } as const;
 
 export const DIFFICULTY_LABELS = {

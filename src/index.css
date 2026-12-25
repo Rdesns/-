@@ -6,6 +6,14 @@
     --font-display: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
     --font-sans: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
     --font-mono: 'IBM Plex Mono', monospace;
+    --brand-blue: #007BFF;
+    --brand-blue-hover: #0066DB;
+    --brand-navy: #0D3B8E;
+    --brand-green: #32B34A;
+    --brand-green-hover: #289A3D;
+    --brand-cyan: #00B8C8;
+    --canvas-sky: #EBF5FF;
+    --surface-sky: #C8ECFF;
   }
 
   html,

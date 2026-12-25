@@ -48,7 +48,7 @@ interface AdminChatModerationTabProps {
 const CHANNEL_LABELS: Record<ChatChannel, string> = {
   general: 'جروب الدفعة العام',
   mis: 'شعبة نظم معلومات',
-  admin: 'شعبة علوم إدارية',
+  admin: 'شعبة علوم إداريه',
   law: COURSES.find((c) => c.id === 'law')?.name || 'القانون',
   economics: COURSES.find((c) => c.id === 'economics')?.name || 'الاقتصاد',
   accounting: COURSES.find((c) => c.id === 'accounting')?.name || 'المحاسبة',

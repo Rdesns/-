@@ -18,6 +18,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  BookMarked,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -45,7 +46,23 @@ import {
   Video,
   Wifi,
 } from 'lucide-react';
+import {
+  ACADEMIC_YEAR_LABELS,
+  ACADEMIC_YEAR_SHORT_LABELS,
+  ACADEMIC_YEARS,
+  DEPARTMENT_DISPLAY_LABELS,
+  DEPARTMENT_SHORT_LABELS,
+  INSTITUTE_NAME,
+  SEMESTER_LABELS,
+  SEMESTERS,
+} from '../data/curriculum';
 import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
+import {
+  getRecordAcademicYear,
+  getRecordSemester,
+  getRecordSubjectDisplayName,
+  getSubjectsForYearTermDept,
+} from '../lib/curriculumScope';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
@@ -60,18 +77,23 @@ import { formatArabicDateTime, timestampToMs } from '../lib/formatters';
 import { resolveImageDisplayUrl } from '../lib/mediaUrls';
 import { publishPlatformNotification } from '../lib/notifications';
 import {
+  AcademicYearId,
   ActiveSessionRecord,
+  CurriculumExamRecord,
+  CurriculumExamResultRecord,
   DepartmentId,
   ExamConfigRecord,
   NotificationType,
   PlatformNotificationRecord,
   QuizDifficulty,
   QuizResultRecord,
+  SemesterId,
   StudentProfile,
   StudyMaterial,
   StudyMaterialType,
   SubjectId,
   SupportMessageRecord,
+  TextbookRecord,
   VideoDepartmentFilter,
   VideoLecture,
   VideoServerType,
@@ -79,6 +101,7 @@ import {
 import { AdminChatModerationTab } from './AdminChatModerationTab';
 import { AdminSupportTab } from './AdminSupportTab';
 import { ExamManagerTab } from './ExamManagerTab';
+import { TextbookManagerTab } from './TextbookManagerTab';
 
 interface AdminUserRecord {
   uid: string;
@@ -128,8 +151,10 @@ interface AdminDashboardProps {
   firebaseUser: User;
   videos: VideoLecture[];
   materials: StudyMaterial[];
+  textbooks?: TextbookRecord[];
   notifications?: PlatformNotificationRecord[];
   examConfigs?: Record<string, ExamConfigRecord>;
+  curriculumExams?: CurriculumExamRecord[];
   chatLocked?: boolean;
   chatLockedMessage?: string;
   initialTab?:
@@ -137,6 +162,7 @@ interface AdminDashboardProps {
     | 'grades'
     | 'videos'
     | 'materials'
+    | 'textbooks'
     | 'exams'
     | 'support'
     | 'chat'
@@ -153,8 +179,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   firebaseUser,
   videos,
   materials,
+  textbooks = [],
   notifications = [],
   examConfigs = {},
+  curriculumExams = [],
   chatLocked = false,
   chatLockedMessage = '',
   initialTab = 'students',
@@ -188,6 +216,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     | 'grades'
     | 'videos'
     | 'materials'
+    | 'textbooks'
     | 'exams'
     | 'support'
     | 'chat'
@@ -196,6 +225,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   >(initialTab);
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [allResults, setAllResults] = useState<QuizResultRecord[]>([]);
+  const [allCurriculumResults, setAllCurriculumResults] = useState<CurriculumExamResultRecord[]>([]);
   const [activeSessions, setActiveSessions] = useState<ActiveSessionRecord[]>([]);
   const [showOnlineDevicesPanel, setShowOnlineDevicesPanel] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -242,17 +272,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Filters
   const [studentSearch, setStudentSearch] = useState('');
   const [studentDeptFilter, setStudentDeptFilter] = useState<'all' | DepartmentId>('all');
+  const [studentYearFilter, setStudentYearFilter] = useState<'all' | AcademicYearId>('all');
   const [selectedStudentUid, setSelectedStudentUid] = useState<string | null>(null);
 
+  const [gradeYearFilter, setGradeYearFilter] = useState<'all' | AcademicYearId>('all');
+  const [gradeSemesterFilter, setGradeSemesterFilter] = useState<'all' | SemesterId>('all');
+  const [gradeDeptFilter, setGradeDeptFilter] = useState<'all' | DepartmentId>('all');
+  const [gradeSourceFilter, setGradeSourceFilter] = useState<'all' | 'interactive' | 'curriculum'>('all');
+  const [gradeSearch, setGradeSearch] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState<'all' | SubjectId>('all');
   const [gradeDiffFilter, setGradeDiffFilter] = useState<'all' | QuizDifficulty>('all');
 
-  // Add video form state
+  // Add video form state (scoped by Year + Term + Dept + Curriculum Subject)
   const videoFormRef = useRef<HTMLFormElement | null>(null);
   const [publishMode, setPublishMode] = useState<'link' | 'upload'>('link');
+  const [vidYear, setVidYear] = useState<AcademicYearId>('first');
+  const [vidSemester, setVidSemester] = useState<SemesterId>('term1');
   const [vidTitle, setVidTitle] = useState('');
   const [vidDesc, setVidDesc] = useState('');
   const [vidSubject, setVidSubject] = useState<SubjectId>('law');
+  const [vidCurriculumSubjectId, setVidCurriculumSubjectId] = useState<string>('y1_t1_law');
   const [vidDept, setVidDept] = useState<VideoDepartmentFilter>('all');
   const [vidServer, setVidServer] = useState<VideoServerType>('youtube');
   const [vidUrl, setVidUrl] = useState('');
@@ -265,13 +304,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [vidFilterYear, setVidFilterYear] = useState<'all' | AcademicYearId>('all');
+  const [vidFilterSemester, setVidFilterSemester] = useState<'all' | SemesterId>('all');
 
-  // Add study materials (images & PDF) state
+  // Add study materials (images & PDF) state (scoped by Year + Term + Dept + Curriculum Subject)
   const materialFormRef = useRef<HTMLFormElement | null>(null);
   const [matPublishMode, setMatPublishMode] = useState<'upload' | 'link'>('upload');
+  const [matYear, setMatYear] = useState<AcademicYearId>('first');
+  const [matSemester, setMatSemester] = useState<SemesterId>('term1');
   const [matTitle, setMatTitle] = useState('');
   const [matDesc, setMatDesc] = useState('');
   const [matSubject, setMatSubject] = useState<SubjectId>(initialMaterialSubject);
+  const [matCurriculumSubjectId, setMatCurriculumSubjectId] = useState<string>(
+    `y1_t1_${initialMaterialSubject}`
+  );
   const [matDept, setMatDept] = useState<VideoDepartmentFilter>('all');
   const [matType, setMatType] = useState<StudyMaterialType>('image');
   const [matUrl, setMatUrl] = useState('');
@@ -281,14 +327,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [savingMat, setSavingMat] = useState(false);
   const [uploadingMat, setUploadingMat] = useState(false);
   const [matUploadStatus, setMatUploadStatus] = useState('');
+  const [matFilterYear, setMatFilterYear] = useState<'all' | AcademicYearId>('all');
+  const [matFilterSemester, setMatFilterSemester] = useState<'all' | SemesterId>('all');
   const [matFilterSubject, setMatFilterSubject] = useState<'all' | SubjectId>('all');
+
+  const vidAvailableSubjects = React.useMemo(
+    () => getSubjectsForYearTermDept(vidYear, vidSemester, vidDept),
+    [vidYear, vidSemester, vidDept]
+  );
+
+  const matAvailableSubjects = React.useMemo(
+    () => getSubjectsForYearTermDept(matYear, matSemester, matDept),
+    [matYear, matSemester, matDept]
+  );
+
+  useEffect(() => {
+    if (!vidAvailableSubjects.some((s) => s.id === vidCurriculumSubjectId)) {
+      const first = vidAvailableSubjects[0];
+      if (first) {
+        setVidCurriculumSubjectId(first.id);
+        setVidSubject(first.interactiveSubjectId || 'law');
+      }
+    }
+  }, [vidAvailableSubjects, vidCurriculumSubjectId]);
+
+  useEffect(() => {
+    if (!matAvailableSubjects.some((s) => s.id === matCurriculumSubjectId)) {
+      const first = matAvailableSubjects[0];
+      if (first) {
+        setMatCurriculumSubjectId(first.id);
+        setMatSubject(first.interactiveSubjectId || 'law');
+      }
+    }
+  }, [matAvailableSubjects, matCurriculumSubjectId]);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
   useEffect(() => {
+    setMatYear('first');
+    setMatSemester('term1');
     setMatSubject(initialMaterialSubject);
+    setMatCurriculumSubjectId(`y1_t1_${initialMaterialSubject}`);
   }, [initialMaterialSubject]);
 
   const verifyAdminAccess = useCallback(async () => {
@@ -689,7 +770,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const studentsQuery = query(
         collection(db, 'students'),
-        where('academicYear', '==', 'first'),
+        where('academicYear', 'in', ['first', 'second', 'third', 'fourth']),
         limit(300)
       );
       const resultsQuery = query(
@@ -698,8 +779,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         limit(500)
       );
 
+      const curriculumResultsQuery = query(
+        collection(db, 'curriculumExamResults'),
+        limit(500)
+      );
+
       let loadedStudents: StudentProfile[] = [];
       let loadedResults: QuizResultRecord[] = [];
+      let loadedCurriculumResults: CurriculumExamResultRecord[] = [];
       let firstError: unknown = null;
 
       try {
@@ -728,8 +815,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         firstError = firstError ?? err;
       }
 
+      try {
+        const cSnap = await getDocs(curriculumResultsQuery);
+        loadedCurriculumResults = cSnap.docs.map((d) => d.data() as CurriculumExamResultRecord);
+        loadedCurriculumResults.sort((a, b) => {
+          const ta = (a.createdAt as { seconds?: number })?.seconds ?? 0;
+          const tb = (b.createdAt as { seconds?: number })?.seconds ?? 0;
+          return tb - ta;
+        });
+      } catch (err) {
+        logFirestoreError(err, OperationType.LIST, 'curriculumExamResults');
+        firstError = firstError ?? err;
+      }
+
       setStudents(loadedStudents);
       setAllResults(loadedResults);
+      setAllCurriculumResults(loadedCurriculumResults);
       await fetchMergedAdmins(loadedStudents);
       if (firstError) {
         setAdminDataError(
@@ -1248,15 +1349,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    const selectedSubjectObj = vidAvailableSubjects.find(
+      (s) => s.id === vidCurriculumSubjectId
+    );
+    const resolvedSubjectId: SubjectId = selectedSubjectObj?.interactiveSubjectId || vidSubject || 'law';
+    const resolvedSubjectName = (
+      selectedSubjectObj?.name || COURSE_MAP[resolvedSubjectId]?.name || 'المادة'
+    ).slice(0, 120);
+    const resolvedCurriculumId = (selectedSubjectObj?.id || vidCurriculumSubjectId || '').slice(0, 80);
+
     setSavingVid(true);
-    const vidId = `vid_${vidSubject}_${Date.now()}`;
+    const vidId = `vid_${vidYear}_${vidSemester}_${Date.now()}`;
     const path = `videos/${vidId}`;
     try {
       await setDoc(doc(db, 'videos', vidId), {
         id: vidId,
         title: cleanTitle,
         description: cleanDesc,
-        subjectId: vidSubject,
+        subjectId: resolvedSubjectId,
+        academicYear: vidYear,
+        semester: vidSemester,
+        curriculumSubjectId: resolvedCurriculumId,
+        subjectName: resolvedSubjectName,
         department: vidDept,
         serverType: vidServer,
         videoUrl: cleanUrl,
@@ -1269,9 +1383,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       await publishPlatformNotification({
         type: 'video',
-        title: `درس فيديو جديد: ${cleanTitle}`,
-        body: `تمت إضافة محاضرة جديدة في مادة ${COURSE_MAP[vidSubject].name}${cleanDesc ? ` — ${cleanDesc}` : ''}`,
-        subjectId: vidSubject,
+        title: `فيديو جديد: ${cleanTitle}`,
+        body: `تم نشر محاضرة في مادة ${resolvedSubjectName} (${ACADEMIC_YEAR_LABELS[vidYear]} · ${SEMESTER_LABELS[vidSemester]})${cleanDesc ? ` — ${cleanDesc}` : ''}`,
+        subjectId: selectedSubjectObj?.interactiveSubjectId || 'all',
+        academicYear: vidYear,
+        semester: vidSemester,
         department: vidDept,
         targetPage: 'videos',
         createdByUid: firebaseUser.uid,
@@ -1282,7 +1398,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setUploadedFileName('');
       setUploadProgress(0);
       setVidOrder((prev) => Math.min(200, prev + 1));
-      setVidSuccess('تم نشر الفيديو بنجاح وأصبح متاحاً للطلاب داخل مشغل المنصة!');
+      setVidSuccess(
+        `تم نشر الفيديو لطلاب ${ACADEMIC_YEAR_LABELS[vidYear]} (${SEMESTER_LABELS[vidSemester]}) — ${resolvedSubjectName} بنجاح!`
+      );
       onVideosChanged();
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, path);
@@ -1404,20 +1522,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
 
     xhr.send(file);
-  };
-
-  const jumpToPublishVideo = () => {
-    setActiveTab('videos');
-    setTimeout(() => {
-      videoFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  };
-
-  const jumpToPublishMaterial = () => {
-    setActiveTab('materials');
-    setTimeout(() => {
-      materialFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
   };
 
   const handleDeleteVideo = async (videoId: string) => {
@@ -1543,7 +1647,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setMatUploadStatus('');
         setMatSuccess('تم رفع الملف بنجاح! راجع البيانات واضغط "نشر في المادة".');
       } else {
-        // Batch upload and auto-publish all selected images/PDFs into the selected subject
+        // Batch upload and auto-publish all selected images/PDFs into the selected year/term/subject
+        const selectedMatSubj = matAvailableSubjects.find(
+          (s) => s.id === matCurriculumSubjectId
+        );
+        const resolvedMatSubjId: SubjectId = selectedMatSubj?.interactiveSubjectId || matSubject || 'law';
+        const resolvedMatSubjName = (
+          selectedMatSubj?.name || COURSE_MAP[resolvedMatSubjId]?.name || 'المادة'
+        ).slice(0, 120);
+        const resolvedMatCurId = (selectedMatSubj?.id || matCurriculumSubjectId || '').slice(0, 80);
+
         const baseTitle = matTitle.trim();
         let nextOrder = Math.floor(Math.max(1, Math.min(200, Number(matOrder) || 1)));
         for (let i = 0; i < files.length; i++) {
@@ -1561,16 +1674,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ? `${baseTitle} — صفحة ${i + 1}`
               : fallbackName.length >= 2
               ? fallbackName
-              : `ملخص ${COURSE_MAP[matSubject].name} — ${i + 1}`
+              : `ملخص ${resolvedMatSubjName} — ${i + 1}`
           ).slice(0, FIELD_LIMITS.MATERIAL_TITLE_MAX);
 
-          const matId = `mat_${matSubject}_${Date.now()}_${i}`;
+          const matId = `mat_${matYear}_${matSemester}_${Date.now()}_${i}`;
           try {
             await setDoc(doc(db, 'studyMaterials', matId), {
               id: matId,
               title: itemTitle,
               description: matDesc.trim().slice(0, FIELD_LIMITS.MATERIAL_DESC_MAX),
-              subjectId: matSubject,
+              subjectId: resolvedMatSubjId,
+              academicYear: matYear,
+              semester: matSemester,
+              curriculumSubjectId: resolvedMatCurId,
+              subjectName: resolvedMatSubjName,
               department: matDept,
               materialType: uploaded.materialType,
               fileUrl: fullUrl.slice(0, FIELD_LIMITS.MATERIAL_URL_MAX),
@@ -1595,15 +1712,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setMatUploadStatus('');
         await publishPlatformNotification({
           type: 'material',
-          title: `ملفات وملخصات جديدة في ${COURSE_MAP[matSubject].name}`,
-          body: `تم رفع ونشر ${batchPublishedCount} ملفات جديدة داخل مادة ${COURSE_MAP[matSubject].name}.`,
-          subjectId: matSubject,
+          title: `ملفات جديدة في ${resolvedMatSubjName}`,
+          body: `تم رفع ${batchPublishedCount} ملفات لطلاب ${ACADEMIC_YEAR_LABELS[matYear]} · ${SEMESTER_LABELS[matSemester]}.`,
+          subjectId: selectedMatSubj?.interactiveSubjectId || 'all',
+          academicYear: matYear,
+          semester: matSemester,
           department: matDept,
           targetPage: 'course',
           createdByUid: firebaseUser.uid,
         });
         setMatSuccess(
-          `تم رفع ونشر ${files.length} ملفات بنجاح داخل مادة ${COURSE_MAP[matSubject].name}!`
+          `تم رفع ونشر ${files.length} ملفات بنجاح داخل ${resolvedMatSubjName} (${ACADEMIC_YEAR_LABELS[matYear]} · ${SEMESTER_LABELS[matSemester]})!`
         );
       }
     } catch (err) {
@@ -1635,15 +1754,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    const selectedMatSubj = matAvailableSubjects.find(
+      (s) => s.id === matCurriculumSubjectId
+    );
+    const resolvedMatSubjId: SubjectId = selectedMatSubj?.interactiveSubjectId || matSubject || 'law';
+    const resolvedMatSubjName = (
+      selectedMatSubj?.name || COURSE_MAP[resolvedMatSubjId]?.name || 'المادة'
+    ).slice(0, 120);
+    const resolvedMatCurId = (selectedMatSubj?.id || matCurriculumSubjectId || '').slice(0, 80);
+
     setSavingMat(true);
-    const matId = `mat_${matSubject}_${Date.now()}`;
+    const matId = `mat_${matYear}_${matSemester}_${Date.now()}`;
     const path = `studyMaterials/${matId}`;
     try {
       await setDoc(doc(db, 'studyMaterials', matId), {
         id: matId,
         title: cleanTitle,
         description: cleanDesc,
-        subjectId: matSubject,
+        subjectId: resolvedMatSubjId,
+        academicYear: matYear,
+        semester: matSemester,
+        curriculumSubjectId: resolvedMatCurId,
+        subjectName: resolvedMatSubjName,
         department: matDept,
         materialType: matType,
         fileUrl: cleanUrl,
@@ -1654,9 +1786,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       await publishPlatformNotification({
         type: 'material',
-        title: `ملخص أو ملف جديد: ${cleanTitle}`,
-        body: `تمت إضافة ${matType === 'pdf' ? 'ملف PDF' : 'صورة ملخص'} في مادة ${COURSE_MAP[matSubject].name}${cleanDesc ? ` — ${cleanDesc}` : ''}`,
-        subjectId: matSubject,
+        title: `ملخص جديد: ${cleanTitle}`,
+        body: `تمت إضافة ${matType === 'pdf' ? 'ملف PDF' : 'صورة ملخص'} في مادة ${resolvedMatSubjName} (${ACADEMIC_YEAR_LABELS[matYear]} · ${SEMESTER_LABELS[matSemester]})${cleanDesc ? ` — ${cleanDesc}` : ''}`,
+        subjectId: selectedMatSubj?.interactiveSubjectId || 'all',
+        academicYear: matYear,
+        semester: matSemester,
         department: matDept,
         targetPage: 'course',
         createdByUid: firebaseUser.uid,
@@ -1665,7 +1799,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setMatDesc('');
       setMatUrl('');
       setMatOrder((prev) => Math.min(200, prev + 1));
-      setMatSuccess(`تم نشر الملف داخل مادة ${COURSE_MAP[matSubject].name} بنجاح!`);
+      setMatSuccess(
+        `تم نشر الملف داخل ${resolvedMatSubjName} (${ACADEMIC_YEAR_LABELS[matYear]} · ${SEMESTER_LABELS[matSemester]}) بنجاح!`
+      );
       onMaterialsChanged();
     } catch (err) {
       logFirestoreError(err, OperationType.CREATE, path);
@@ -1914,13 +2050,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const misCount = students.filter((s) => s.department === 'mis').length;
   const adminDeptCount = students.filter((s) => s.department === 'admin').length;
+
+  const studentByUid = new Map<string, StudentProfile>(
+    students.map((s) => [s.uid, s])
+  );
+
+  interface UnifiedGradeRow {
+    id: string;
+    source: 'interactive' | 'curriculum';
+    studentUid: string;
+    studentName: string;
+    studentCode: string;
+    studentPhone: string;
+    studentEmail: string;
+    academicYear: AcademicYearId;
+    semester: SemesterId;
+    department: DepartmentId;
+    subjectId?: SubjectId;
+    subjectName: string;
+    examLabel: string;
+    difficulty?: QuizDifficulty;
+    correctAnswers: number;
+    totalQuestions: number;
+    percentage: number;
+    createdAt?: unknown;
+    createdAtMs: number;
+  }
+
+  const unifiedGradeRows: UnifiedGradeRow[] = [
+    ...allResults.map((r) => {
+      const matched = studentByUid.get(r.studentUid);
+      return {
+        id: `qr_${r.id}`,
+        source: 'interactive' as const,
+        studentUid: r.studentUid,
+        studentName: matched?.fullName || r.studentName,
+        studentCode: matched?.studentCode || '',
+        studentPhone: matched?.phone || '',
+        studentEmail: matched?.email || '',
+        academicYear: 'first' as AcademicYearId,
+        semester: 'term1' as SemesterId,
+        department: r.department,
+        subjectId: r.subjectId,
+        subjectName: COURSE_MAP[r.subjectId]?.name || r.subjectId,
+        examLabel: DIFFICULTY_LABELS[r.difficulty] || r.difficulty,
+        difficulty: r.difficulty,
+        correctAnswers: r.correctAnswers,
+        totalQuestions: r.totalQuestions,
+        percentage: r.percentage,
+        createdAt: r.createdAt,
+        createdAtMs: timestampToMs(r.createdAt),
+      };
+    }),
+    ...allCurriculumResults.map((r) => {
+      const matched = studentByUid.get(r.studentUid);
+      return {
+        id: `cr_${r.id}`,
+        source: 'curriculum' as const,
+        studentUid: r.studentUid,
+        studentName: matched?.fullName || r.studentName,
+        studentCode: matched?.studentCode || '',
+        studentPhone: matched?.phone || '',
+        studentEmail: matched?.email || '',
+        academicYear: r.academicYear || 'first',
+        semester: r.semester || 'term1',
+        department: r.department,
+        subjectName: r.subjectName,
+        examLabel: r.examTitle,
+        correctAnswers: r.correctAnswers,
+        totalQuestions: r.totalQuestions,
+        percentage: r.percentage,
+        createdAt: r.createdAt,
+        createdAtMs: timestampToMs(r.createdAt),
+      };
+    }),
+  ].sort((a, b) => b.createdAtMs - a.createdAtMs);
+
   const avgAllPercent =
-    allResults.length > 0
-      ? Math.round(allResults.reduce((sum, r) => sum + r.percentage, 0) / allResults.length)
+    unifiedGradeRows.length > 0
+      ? Math.round(
+          unifiedGradeRows.reduce((sum, r) => sum + r.percentage, 0) / unifiedGradeRows.length
+        )
       : 0;
+
+  const yearGradeSummaries = ACADEMIC_YEARS.map((yr) => {
+    const yrStudents = students.filter((s) => (s.academicYear || 'first') === yr);
+    const yrRows = unifiedGradeRows.filter((r) => r.academicYear === yr);
+    const term1Count = yrRows.filter((r) => r.semester === 'term1').length;
+    const term2Count = yrRows.filter((r) => r.semester === 'term2').length;
+    const avgPct =
+      yrRows.length > 0
+        ? Math.round(yrRows.reduce((sum, r) => sum + r.percentage, 0) / yrRows.length)
+        : null;
+    return {
+      year: yr,
+      studentsCount: yrStudents.length,
+      attemptsCount: yrRows.length,
+      term1Count,
+      term2Count,
+      avgPct,
+    };
+  });
 
   const filteredStudents = students.filter((s) => {
     if (studentDeptFilter !== 'all' && s.department !== studentDeptFilter) return false;
+    if (studentYearFilter !== 'all' && (s.academicYear || 'first') !== studentYearFilter) {
+      return false;
+    }
     if (studentSearch.trim()) {
       const q = studentSearch.trim().toLowerCase();
       return (
@@ -1933,10 +2169,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return true;
   });
 
-  const filteredResults = allResults.filter((r) => {
+  const filteredResults = unifiedGradeRows.filter((r) => {
     if (selectedStudentUid && r.studentUid !== selectedStudentUid) return false;
+    if (gradeYearFilter !== 'all' && r.academicYear !== gradeYearFilter) return false;
+    if (gradeSemesterFilter !== 'all' && r.semester !== gradeSemesterFilter) return false;
+    if (gradeDeptFilter !== 'all' && r.department !== gradeDeptFilter) return false;
+    if (gradeSourceFilter !== 'all' && r.source !== gradeSourceFilter) return false;
     if (gradeSubjectFilter !== 'all' && r.subjectId !== gradeSubjectFilter) return false;
     if (gradeDiffFilter !== 'all' && r.difficulty !== gradeDiffFilter) return false;
+    if (gradeSearch.trim()) {
+      const q = gradeSearch.trim().toLowerCase();
+      return (
+        (r.studentName || '').toLowerCase().includes(q) ||
+        (r.studentCode || '').toLowerCase().includes(q) ||
+        (r.studentPhone || '').toLowerCase().includes(q) ||
+        (r.studentEmail || '').toLowerCase().includes(q) ||
+        (r.subjectName || '').toLowerCase().includes(q) ||
+        (r.examLabel || '').toLowerCase().includes(q)
+      );
+    }
     return true;
   });
 
@@ -1962,93 +2213,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return 'منذ دقيقة';
   };
 
+  const filteredVideosAdmin = videos.filter((v) => {
+    if (vidFilterYear !== 'all' && getRecordAcademicYear(v) !== vidFilterYear) return false;
+    if (vidFilterSemester !== 'all' && getRecordSemester(v) !== vidFilterSemester) return false;
+    return true;
+  });
+
+  const filteredMaterialsAdmin = materials.filter((m) => {
+    if (matFilterYear !== 'all' && getRecordAcademicYear(m) !== matFilterYear) return false;
+    if (matFilterSemester !== 'all' && getRecordSemester(m) !== matFilterSemester) return false;
+    if (matFilterSubject !== 'all' && m.subjectId !== matFilterSubject) return false;
+    return true;
+  });
+
   return (
     <div className="space-y-5 sm:space-y-6 min-w-0 max-w-full">
-      {/* Admin Top Header */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-4 min-w-0">
-        <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-amber-600 dark:text-amber-400">
-            لوحة تحكم الإدارة · {firebaseUser.email || 'مشرف معتمد'}
-          </p>
-          <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white text-balance">
-            إدارة منصة أوسيم — الطلاب والدرجات والفيديوهات
+      {/* Clean Bassthalk-Inspired Admin Header */}
+      <div className="rounded-3xl bg-gradient-to-l from-[#0D3B8E] via-[#007BFF] to-[#0095FF] p-5 sm:p-7 text-white shadow-lg flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0 space-y-1">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+            <ShieldAlert className="h-3.5 w-3.5" />
+            <span>لوحة الإدارة المركزية · {firebaseUser.email || 'مشرف معتمد'}</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-black text-white text-balance">
+            إدارة {INSTITUTE_NAME}
           </h1>
+          <p className="text-xs sm:text-sm text-blue-50/90 max-w-xl">
+            تحكم كامل في الفرق الأربع (الترم الأول والثاني): الطلاب، الفيديوهات، الملخصات، الكتب، وبنك الأسئلة والامتحانات.
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
-            onClick={jumpToPublishMaterial}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap"
-          >
-            <ImageIcon className="h-4 w-4" />
-            إضافة صور ملخصات و PDF
-          </button>
-          <button
-            onClick={() => setActiveTab('exams')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-700 transition-colors whitespace-nowrap"
-          >
-            <ClipboardCheck className="h-4 w-4" />
-            تحديث الامتحانات والأسئلة
-          </button>
-          <button
-            onClick={() => setActiveTab('support')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors whitespace-nowrap"
-          >
-            <Headphones className="h-4 w-4" />
-            رسائل الدعم {openSupportCount > 0 ? `(${openSupportCount})` : ''}
-          </button>
-          <button
-            onClick={() => setActiveTab('chat')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-colors whitespace-nowrap ${
-              chatLocked
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-[#00a884] hover:bg-[#008f72]'
-            }`}
-          >
-            <MessageSquare className="h-4 w-4" />
-            إدارة المحادثة {chatLocked ? '(مقفولة)' : ''}
-          </button>
-          <button
-            onClick={() => setActiveTab('admins')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-purple-700 transition-colors whitespace-nowrap"
-          >
-            <ShieldAlert className="h-4 w-4" />
-            إدارة الأدمنز والمساعدين
-          </button>
-          <button
-            onClick={() => setActiveTab('announcement')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 px-4 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap"
-          >
-            <Bell className="h-4 w-4" />
-            الإشعارات والشريط {notifications.length > 0 ? `(${notifications.length})` : ''}
-          </button>
-          <button
-            onClick={jumpToPublishVideo}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            نشر فيديو شرح جديد
-          </button>
-          <button
+            type="button"
             onClick={onOpenShare}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-2xl bg-[#32B34A] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#289a3e] transition-colors whitespace-nowrap"
           >
             <Share2 className="h-4 w-4" />
             مشاركة للدفعة
           </button>
           <button
+            type="button"
             onClick={() => void loadAdminRecords()}
-            className="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-2xl bg-white/15 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-white/25 transition-colors whitespace-nowrap backdrop-blur-sm"
           >
             تحديث البيانات
           </button>
           <button
             type="button"
             onClick={handleLockAdminPanel}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 px-3.5 py-2.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2.5 text-xs font-extrabold text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap shadow-sm"
           >
             <LogOut className="h-4 w-4" />
-            قفل الإدارة
+            قفل
           </button>
         </div>
       </div>
@@ -2059,73 +2276,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => void loadAdminRecords()}
-            className="rounded-lg bg-red-700 px-3 py-1.5 text-white hover:bg-red-800"
+            className="rounded-xl bg-red-700 px-3 py-1.5 text-white hover:bg-red-800"
           >
             إعادة المحاولة
           </button>
         </div>
       )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-              الأجهزة المتصلة الآن
-            </p>
+      {/* Clean KPI Overview Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/25 p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">متصل الآن</p>
             <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           </div>
-          <div className="mt-2">
-            <p className="font-mono-num text-2xl font-extrabold text-emerald-700 dark:text-emerald-300">
+          <div className="mt-2 flex items-end justify-between gap-2">
+            <p className="font-mono-num text-2xl font-black text-emerald-700 dark:text-emerald-300">
               {onlineSessions.length}
             </p>
-            <div className="mt-1 flex items-center justify-between gap-1 text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
-              <span>{uniqueOnlineStudents} طالب نشط</span>
-              <button
-                type="button"
-                onClick={() => setShowOnlineDevicesPanel((prev) => !prev)}
-                className="font-bold underline hover:text-emerald-950 dark:hover:text-white whitespace-nowrap"
-              >
-                {showOnlineDevicesPanel ? 'إخفاء' : 'التفاصيل'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowOnlineDevicesPanel((prev) => !prev)}
+              className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200 underline whitespace-nowrap"
+            >
+              {showOnlineDevicesPanel ? 'إخفاء' : `${uniqueOnlineStudents} طالب`}
+            </button>
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">إجمالي الطلاب</p>
-          <p className="mt-2 font-mono-num text-2xl font-extrabold text-slate-900 dark:text-white">
+        <div className="rounded-2xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4">
+          <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">إجمالي الطلاب</p>
+          <p className="mt-2 font-mono-num text-2xl font-black text-[#0F1E36] dark:text-white">
             {students.length}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">شعبة نظم</p>
-          <p className="mt-2 font-mono-num text-2xl font-extrabold text-[#0F2A5F] dark:text-blue-400">
-            {misCount}
+        <div className="rounded-2xl border border-[#007BFF]/15 dark:border-slate-800 bg-[#EBF5FF] dark:bg-blue-950/30 p-4">
+          <p className="text-[11px] font-bold text-[#0D3B8E] dark:text-blue-300">نظم / إداريه</p>
+          <p className="mt-2 font-mono-num text-xl font-black text-[#007BFF] dark:text-blue-400">
+            {misCount} / {adminDeptCount}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">علوم إدارية</p>
-          <p className="mt-2 font-mono-num text-2xl font-extrabold text-purple-600 dark:text-purple-400">
-            {adminDeptCount}
+        <div className="rounded-2xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4">
+          <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">الفيديوهات</p>
+          <p className="mt-2 font-mono-num text-2xl font-black text-[#007BFF] dark:text-blue-400">
+            {videos.length}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">الاختبارات المسجلة</p>
-          <p className="mt-2 font-mono-num text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {allResults.length}
+        <div className="rounded-2xl border border-[#007BFF]/15 dark:border-slate-800 bg-[#EBF5FF] dark:bg-sky-950/30 p-4">
+          <p className="text-[11px] font-bold text-[#0D3B8E] dark:text-sky-300">الكتب والملخصات</p>
+          <p className="mt-2 font-mono-num text-2xl font-black text-[#0D3B8E] dark:text-sky-300">
+            {textbooks.length + materials.length}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">متوسط الدرجات · فيديوهات</p>
-          <p className="mt-2 font-mono-num text-2xl font-extrabold text-amber-600 dark:text-amber-400">
-            {avgAllPercent}% · {videos.length}
+        <div className="rounded-2xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4">
+          <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">الاختبارات · متوسط</p>
+          <p className="mt-2 font-mono-num text-xl font-black text-[#32B34A] dark:text-emerald-400">
+            {curriculumExams.length + unifiedGradeRows.length} · {avgAllPercent}%
           </p>
         </div>
       </div>
 
       {/* Expandable Live Connected Devices Panel */}
       {showOnlineDevicesPanel && (
-        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
+        <div className="rounded-3xl border border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div className="flex items-center gap-2">
               <MonitorSmartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -2161,12 +2373,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {sess.studentName}
                       </td>
                       <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
-                        {sess.department === 'mis' ? 'نظم معلومات' : 'علوم إدارية'}
+                        {sess.department === 'mis' ? 'نظم معلومات' : 'علوم إداريه'}
                       </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-700 dark:text-slate-200">
                         {sess.deviceLabel}
                       </td>
-                      <td className="py-2.5 px-3 text-[#0F2A5F] dark:text-blue-400 font-semibold">
+                      <td className="py-2.5 px-3 text-[#007BFF] dark:text-blue-400 font-semibold">
                         {sess.currentPage}
                       </td>
                       <td className="py-2.5 px-3 font-mono-num text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
@@ -2181,118 +2393,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 w-full md:w-fit overflow-x-auto no-scrollbar max-w-full">
-        <button
-          onClick={() => {
-            setActiveTab('students');
-            setSelectedStudentUid(null);
-          }}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'students'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <Users className="h-4 w-4" />
-          الطلاب المسجلين ({students.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('grades')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'grades'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <BarChart3 className="h-4 w-4" />
-          درجات الطلاب ({allResults.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('videos')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'videos'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <Film className="h-4 w-4" />
-          نشر وإدارة الفيديوهات ({videos.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('materials')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'materials'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <ImageIcon className="h-4 w-4" />
-          صور الملخصات و PDF ({materials.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('exams')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'exams'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <ClipboardCheck className="h-4 w-4" />
-          الامتحانات والأسئلة
-        </button>
-
-        <button
-          onClick={() => setActiveTab('support')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'support'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <Headphones className="h-4 w-4" />
-          رسائل الدعم ({openSupportCount > 0 ? `${openSupportCount} جديد` : supportMessages.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('chat')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'chat'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <MessageSquare className="h-4 w-4" />
-          إدارة المحادثة {chatLocked ? '(مقفولة)' : ''}
-        </button>
-
-        <button
-          onClick={() => setActiveTab('admins')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'admins'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <ShieldAlert className="h-4 w-4" />
-          إدارة الأدمنز والمساعدين ({adminsList.length + 1})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('announcement')}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap shrink-0 ${
-            activeTab === 'announcement'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          <Bell className="h-4 w-4" />
-          الإشعارات والشريط ({notifications.length})
-        </button>
+      {/* Clean Simplified Navigation Grid (All 10 Modules Visible at a Glance) */}
+      <div className="rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-3 sm:p-4 shadow-sm">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+          {[
+            {
+              id: 'students' as const,
+              label: 'الطلاب',
+              count: students.length,
+              icon: Users,
+              accent: 'bg-[#007BFF]',
+            },
+            {
+              id: 'grades' as const,
+              label: 'الدرجات',
+              count: unifiedGradeRows.length,
+              icon: BarChart3,
+              accent: 'bg-[#0D3B8E]',
+            },
+            {
+              id: 'videos' as const,
+              label: 'الفيديوهات',
+              count: videos.length,
+              icon: Film,
+              accent: 'bg-[#007BFF]',
+            },
+            {
+              id: 'materials' as const,
+              label: 'الملخصات و PDF',
+              count: materials.length,
+              icon: ImageIcon,
+              accent: 'bg-amber-500',
+            },
+            {
+              id: 'textbooks' as const,
+              label: 'الكتب الدراسية',
+              count: textbooks.length,
+              icon: BookMarked,
+              accent: 'bg-[#00B8C8]',
+            },
+            {
+              id: 'exams' as const,
+              label: 'بنك الأسئلة والامتحانات',
+              count: curriculumExams.length,
+              icon: ClipboardCheck,
+              accent: 'bg-[#32B34A]',
+            },
+            {
+              id: 'support' as const,
+              label: openSupportCount > 0 ? `الدعم (${openSupportCount} جديد)` : 'رسائل الدعم',
+              count: supportMessages.length,
+              icon: Headphones,
+              accent: 'bg-indigo-600',
+            },
+            {
+              id: 'chat' as const,
+              label: chatLocked ? 'المحادثة (مقفولة)' : 'إدارة المحادثة',
+              count: undefined,
+              icon: MessageSquare,
+              accent: chatLocked ? 'bg-red-600' : 'bg-[#00a884]',
+            },
+            {
+              id: 'announcement' as const,
+              label: 'الإشعارات والشريط',
+              count: notifications.length,
+              icon: Bell,
+              accent: 'bg-amber-600',
+            },
+            {
+              id: 'admins' as const,
+              label: 'المشرفون والسر',
+              count: adminsList.length + 1,
+              icon: ShieldAlert,
+              accent: 'bg-purple-600',
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  if (item.id === 'students') setSelectedStudentUid(null);
+                }}
+                className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-right transition-all border ${
+                  isActive
+                    ? `${item.accent} border-transparent text-white shadow-md`
+                    : 'border-slate-100 dark:border-slate-800 bg-[#F4F9FF] dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 hover:border-[#007BFF]/40 hover:bg-[#EBF5FF]'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-extrabold truncate">
+                    {item.label}
+                  </span>
+                </span>
+                {typeof item.count === 'number' && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono-num font-bold shrink-0 ${
+                      isActive
+                        ? 'bg-white/25 text-white'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* TAB 1: REGISTERED STUDENTS */}
@@ -2310,20 +2522,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-              {(['all', 'mis', 'admin'] as const).map((d) => (
-                <button
-                  key={d}
-                  onClick={() => setStudentDeptFilter(d)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
-                    studentDeptFilter === d
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {d === 'all' ? 'كل الشعب' : d === 'mis' ? 'شعبة نظم' : 'علوم إدارية'}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+                {(['all', 'mis', 'admin'] as const).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setStudentDeptFilter(d)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
+                      studentDeptFilter === d
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {d === 'all' ? 'كل الشعب' : DEPARTMENT_SHORT_LABELS[d]}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={studentYearFilter}
+                onChange={(e) => setStudentYearFilter(e.target.value as 'all' | AcademicYearId)}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
+                aria-label="تصفية حسب الفرقة الدراسية"
+              >
+                <option value="all">كل الفرق (1–4)</option>
+                {ACADEMIC_YEARS.map((y) => (
+                  <option key={y} value={y}>
+                    {ACADEMIC_YEAR_LABELS[y]}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -2348,6 +2575,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                     <th className="py-3 px-3 font-semibold">اسم الطالب</th>
+                    <th className="py-3 px-3 font-semibold">الفرقة</th>
                     <th className="py-3 px-3 font-semibold">الشعبة</th>
                     <th className="py-3 px-3 font-semibold">الهاتف</th>
                     <th className="py-3 px-3 font-semibold">الكود</th>
@@ -2358,7 +2586,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredStudents.map((st) => {
-                    const stResults = allResults.filter((r) => r.studentUid === st.uid);
+                    const stResults = unifiedGradeRows.filter((r) => r.studentUid === st.uid);
                     const stAvg =
                       stResults.length > 0
                         ? Math.round(
@@ -2389,8 +2617,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <p className="font-bold text-slate-900 dark:text-white">{st.fullName}</p>
                           <p className="text-[11px] text-slate-500">{st.email}</p>
                         </td>
-                        <td className="py-3.5 px-3 text-xs text-slate-700 dark:text-slate-300">
-                          {st.department === 'mis' ? 'نظم معلومات إدارية' : 'علوم إدارية'}
+                        <td className="py-3.5 px-3 text-xs font-bold text-[#0F2A5F] dark:text-blue-400 whitespace-nowrap">
+                          <div>{ACADEMIC_YEAR_LABELS[st.academicYear || 'first']}</div>
+                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                            {SEMESTER_LABELS[st.semester || 'term1']}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {DEPARTMENT_DISPLAY_LABELS[st.department]}
                         </td>
                         <td className="py-3.5 px-3 font-mono-num text-xs" dir="ltr">
                           <a
@@ -2462,115 +2696,292 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* TAB 2: ALL STUDENT GRADES */}
+      {/* TAB 2: ALL STUDENT GRADES (4 Academic Years × 2 Semesters) */}
       {activeTab === 'grades' && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <select
-                value={gradeSubjectFilter}
-                onChange={(e) => setGradeSubjectFilter(e.target.value as 'all' | SubjectId)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-white"
-              >
-                <option value="all">جميع المواد</option>
-                {COURSES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={gradeDiffFilter}
-                onChange={(e) => setGradeDiffFilter(e.target.value as 'all' | QuizDifficulty)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-white"
-              >
-                <option value="all">كل المستويات</option>
-                <option value="easy">سهل</option>
-                <option value="medium">متوسط</option>
-                <option value="hard">صعب</option>
-                <option value="final">امتحان الفاينل</option>
-                <option value="tf_small">صح وغلط صغير (10 أسئلة)</option>
-                <option value="tf_large">صح وغلط كبير (20 سؤالاً)</option>
-              </select>
-
-              {selectedStudentUid && (
+        <div className="space-y-5">
+          {/* 4 Academic Year Summary Cards (Click to filter by year) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            {yearGradeSummaries.map((summary) => {
+              const isSelected = gradeYearFilter === summary.year;
+              return (
                 <button
-                  onClick={() => setSelectedStudentUid(null)}
-                  className="rounded-xl bg-amber-100 dark:bg-amber-950/60 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-300"
+                  key={summary.year}
+                  type="button"
+                  onClick={() =>
+                    setGradeYearFilter(isSelected ? 'all' : summary.year)
+                  }
+                  className={`text-right rounded-3xl p-4 sm:p-5 border transition-all space-y-2.5 ${
+                    isSelected
+                      ? 'border-[#007BFF] bg-[#007BFF] text-white shadow-lg shadow-[#007BFF]/25'
+                      : 'border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] text-slate-900 dark:text-white hover:border-[#007BFF]/50'
+                  }`}
                 >
-                  إلغاء فلتر الطالب المحدد ✕
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black">
+                      {ACADEMIC_YEAR_LABELS[summary.year]}
+                    </span>
+                    <span
+                      className={`font-mono-num text-xs font-extrabold rounded-full px-2.5 py-0.5 ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : summary.avgPct === null
+                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                          : summary.avgPct >= 75
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          : summary.avgPct >= 50
+                          ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                          : 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                      }`}
+                    >
+                      {summary.avgPct !== null ? `متوسط ${summary.avgPct}%` : 'لا توجد درجات'}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold ${
+                      isSelected ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <span>الطلاب: {summary.studentsCount}</span>
+                    <span>الاختبارات: {summary.attemptsCount}</span>
+                  </div>
+                  <div
+                    className={`flex items-center gap-2 text-[10px] font-bold pt-2 border-t ${
+                      isSelected
+                        ? 'border-white/20 text-white/90'
+                        : 'border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <span>ترم 1: {summary.term1Count}</span>
+                    <span>·</span>
+                    <span>ترم 2: {summary.term2Count}</span>
+                  </div>
                 </button>
-              )}
-            </div>
-
-            <span className="text-xs font-mono-num text-slate-500">
-              عدد النتائج المعروضة: {filteredResults.length}
-            </span>
+              );
+            })}
           </div>
 
-          {filteredResults.length === 0 ? (
-            <div className="py-10 text-center text-sm text-slate-500">
-              <Award className="mx-auto h-9 w-9 text-slate-400 mb-2" />
-              لا توجد درجات مسجلة مطابقة لهذه الفلاتر بعد.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-right text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                    <th className="py-3 px-3 font-semibold">الطالب</th>
-                    <th className="py-3 px-3 font-semibold">الشعبة</th>
-                    <th className="py-3 px-3 font-semibold">المادة</th>
-                    <th className="py-3 px-3 font-semibold">نوع الاختبار</th>
-                    <th className="py-3 px-3 font-semibold">الدرجة</th>
-                    <th className="py-3 px-3 font-semibold">النسبة</th>
-                    <th className="py-3 px-3 font-semibold">وقت التسليم</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredResults.map((res) => (
-                    <tr key={res.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3.5 px-3 font-bold text-slate-900 dark:text-white">
-                        {res.studentName}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                        {res.department === 'mis' ? 'نظم' : 'علوم إدارية'}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        {COURSE_MAP[res.subjectId]?.name || res.subjectId}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                        {DIFFICULTY_LABELS[res.difficulty] || res.difficulty}
-                      </td>
-                      <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
-                        {res.correctAnswers} / {res.totalQuestions}
-                      </td>
-                      <td className="py-3.5 px-3 font-mono-num font-bold">
-                        <span
-                          className={
-                            res.percentage >= 75
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : res.percentage >= 50
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-red-600 dark:text-red-400'
-                          }
-                        >
-                          {res.percentage}%
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                          {formatArabicDateTime(res.createdAt)}
-                        </span>
-                      </td>
-                    </tr>
+          <div className="rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="h-4 w-4 text-slate-400 absolute right-3.5 top-3" />
+                <input
+                  type="text"
+                  value={gradeSearch}
+                  onChange={(e) => setGradeSearch(e.target.value)}
+                  placeholder="ابحث باسم الطالب أو الكود أو الهاتف أو المادة..."
+                  className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 pr-10 pl-4 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:border-[#007BFF] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={gradeYearFilter}
+                  onChange={(e) => setGradeYearFilter(e.target.value as 'all' | AcademicYearId)}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                >
+                  <option value="all">كل الفرق (الأربع فرق)</option>
+                  {ACADEMIC_YEARS.map((yr) => (
+                    <option key={yr} value={yr}>
+                      {ACADEMIC_YEAR_LABELS[yr]}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+
+                <select
+                  value={gradeSemesterFilter}
+                  onChange={(e) => setGradeSemesterFilter(e.target.value as 'all' | SemesterId)}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                >
+                  <option value="all">الترمين</option>
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {SEMESTER_LABELS[sem]}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={gradeDeptFilter}
+                  onChange={(e) => setGradeDeptFilter(e.target.value as 'all' | DepartmentId)}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                >
+                  <option value="all">كل الشعب</option>
+                  <option value="mis">نظم معلومات الأعمال (BIS)</option>
+                  <option value="admin">علوم إداريه</option>
+                </select>
+
+                <select
+                  value={gradeSourceFilter}
+                  onChange={(e) =>
+                    setGradeSourceFilter(
+                      e.target.value as 'all' | 'interactive' | 'curriculum'
+                    )
+                  }
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                >
+                  <option value="all">كل الاختبارات وبنك الأسئلة</option>
+                  <option value="interactive">اختبارات تفاعلية (أولى ترم 1)</option>
+                  <option value="curriculum">بنك الأسئلة وامتحانات الفرق</option>
+                </select>
+
+                {gradeSourceFilter !== 'curriculum' && (
+                  <>
+                    <select
+                      value={gradeSubjectFilter}
+                      onChange={(e) => setGradeSubjectFilter(e.target.value as 'all' | SubjectId)}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                    >
+                      <option value="all">كل مواد أولى تفاعلي</option>
+                      {COURSES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={gradeDiffFilter}
+                      onChange={(e) => setGradeDiffFilter(e.target.value as 'all' | QuizDifficulty)}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
+                    >
+                      <option value="all">كل المستويات</option>
+                      <option value="easy">سهل</option>
+                      <option value="medium">متوسط</option>
+                      <option value="hard">صعب</option>
+                      <option value="final">امتحان الفاينل</option>
+                      <option value="tf_small">صح وغلط صغير (10 أسئلة)</option>
+                      <option value="tf_large">صح وغلط كبير (20 سؤالاً)</option>
+                    </select>
+                  </>
+                )}
+
+                {selectedStudentUid && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentUid(null)}
+                    className="rounded-2xl bg-amber-100 dark:bg-amber-950/60 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-300"
+                  >
+                    إلغاء فلتر الطالب ✕
+                  </button>
+                )}
+
+                <span className="text-xs font-mono-num font-bold text-slate-500 px-2">
+                  {filteredResults.length} نتيجة
+                </span>
+              </div>
             </div>
-          )}
+
+            {filteredResults.length === 0 ? (
+              <div className="py-10 text-center text-sm text-slate-500">
+                <Award className="mx-auto h-9 w-9 text-slate-400 mb-2" />
+                لا توجد درجات مسجلة مطابقة لهذه الفلاتر بعد.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-right text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                      <th className="py-3 px-3 font-semibold">الطالب وبياناته</th>
+                      <th className="py-3 px-3 font-semibold">كود الطالب</th>
+                      <th className="py-3 px-3 font-semibold">الفرقة والترم</th>
+                      <th className="py-3 px-3 font-semibold">الشعبة</th>
+                      <th className="py-3 px-3 font-semibold">المادة</th>
+                      <th className="py-3 px-3 font-semibold">الامتحان / نوع الاختبار</th>
+                      <th className="py-3 px-3 font-semibold">الدرجة</th>
+                      <th className="py-3 px-3 font-semibold">النسبة</th>
+                      <th className="py-3 px-3 font-semibold">وقت التسليم</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredResults.map((res) => {
+                      const cleanPhone = (res.studentPhone || '').replace(/\D/g, '');
+                      const waHref = cleanPhone
+                        ? cleanPhone.startsWith('0')
+                          ? `https://wa.me/2${cleanPhone}`
+                          : `https://wa.me/${cleanPhone}`
+                        : '';
+                      return (
+                        <tr key={res.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <p className="font-bold text-slate-900 dark:text-white">
+                              {res.studentName}
+                            </p>
+                            {res.studentEmail && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {res.studentEmail}
+                              </p>
+                            )}
+                            {waHref && (
+                              <a
+                                href={waHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                dir="ltr"
+                                className="inline-flex items-center gap-1 text-[11px] font-mono-num font-semibold text-emerald-700 dark:text-emerald-400 hover:underline mt-0.5"
+                              >
+                                <MessageCircle className="h-3 w-3" />
+                                {res.studentPhone}
+                              </a>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            {res.studentCode ? (
+                              <span className="inline-flex items-center rounded-xl bg-[#EBF5FF] dark:bg-blue-950/60 px-2.5 py-1 font-mono-num text-xs font-extrabold text-[#0D3B8E] dark:text-blue-300">
+                                {res.studentCode}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-xs whitespace-nowrap">
+                            <span className="inline-flex flex-col">
+                              <span className="font-bold text-[#0D3B8E] dark:text-blue-400">
+                                {ACADEMIC_YEAR_SHORT_LABELS[res.academicYear]}
+                              </span>
+                              <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                {SEMESTER_LABELS[res.semester]}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {res.department === 'mis' ? 'نظم' : 'علوم إداريه'}
+                          </td>
+                          <td className="py-3.5 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                            {res.subjectName}
+                          </td>
+                          <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
+                            {res.examLabel}
+                          </td>
+                          <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                            {res.correctAnswers} / {res.totalQuestions}
+                          </td>
+                          <td className="py-3.5 px-3 font-mono-num font-bold whitespace-nowrap">
+                            <span
+                              className={
+                                res.percentage >= 75
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : res.percentage >= 50
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }
+                            >
+                              {res.percentage}%
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                              {formatArabicDateTime(res.createdAt)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2766,34 +3177,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    المادة
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الفرقة الدراسية
                   </label>
                   <select
-                    value={vidSubject}
-                    onChange={(e) => setVidSubject(e.target.value as SubjectId)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                    value={vidYear}
+                    onChange={(e) => setVidYear(e.target.value as AcademicYearId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    {COURSES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
+                    {ACADEMIC_YEARS.map((y) => (
+                      <option key={y} value={y}>
+                        {ACADEMIC_YEAR_LABELS[y]}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الترم الدراسي
+                  </label>
+                  <select
+                    value={vidSemester}
+                    onChange={(e) => setVidSemester(e.target.value as SemesterId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {SEMESTERS.map((s) => (
+                      <option key={s} value={s}>
+                        {SEMESTER_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     الشعبة المستهدفة
                   </label>
                   <select
                     value={vidDept}
                     onChange={(e) => setVidDept(e.target.value as VideoDepartmentFilter)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    <option value="all">الشعبتين (نظم + علوم إدارية)</option>
-                    <option value="mis">شعبة نظم معلومات إدارية</option>
-                    <option value="admin">شعبة علوم إدارية</option>
+                    <option value="all">الشعبتين (نظم + إداريه)</option>
+                    <option value="mis">{DEPARTMENT_DISPLAY_LABELS.mis}</option>
+                    <option value="admin">{DEPARTMENT_DISPLAY_LABELS.admin}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    المادة ({ACADEMIC_YEAR_SHORT_LABELS[vidYear]})
+                  </label>
+                  <select
+                    value={vidCurriculumSubjectId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setVidCurriculumSubjectId(nextId);
+                      const found = vidAvailableSubjects.find((s) => s.id === nextId);
+                      if (found?.interactiveSubjectId) {
+                        setVidSubject(found.interactiveSubjectId);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {vidAvailableSubjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -2845,6 +3299,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           title: vidTitle.trim() || 'معاينة الفيديو قبل النشر',
                           description: vidDesc.trim(),
                           subjectId: vidSubject,
+                          academicYear: vidYear,
+                          semester: vidSemester,
+                          curriculumSubjectId: vidCurriculumSubjectId,
+                          subjectName:
+                            vidAvailableSubjects.find((s) => s.id === vidCurriculumSubjectId)?.name ||
+                            COURSE_MAP[vidSubject]?.name,
                           department: vidDept,
                           serverType: vidServer,
                           videoUrl: vidUrl.trim(),
@@ -2930,61 +3390,103 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="submit"
                 disabled={savingVid || uploadingVideo}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#32B34A] py-3 text-sm font-extrabold text-white hover:bg-[#289a3e] disabled:opacity-60 transition-colors shadow-sm"
               >
                 <Plus className="h-4 w-4" />
                 {savingVid ? 'جاري النشر...' : 'نشر الفيديو في المنصة'}
               </button>
             </form>
 
-            {/* Existing Videos List */}
-            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                المحاضرات المنشورة حالياً ({videos.length})
-              </h3>
+            {/* Existing Videos List with Year/Term Filter */}
+            <div className="lg:col-span-7 rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  المحاضرات المنشورة ({filteredVideosAdmin.length})
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={vidFilterYear}
+                    onChange={(e) => setVidFilterYear(e.target.value as 'all' | AcademicYearId)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-white"
+                  >
+                    <option value="all">كل الفرق</option>
+                    {ACADEMIC_YEARS.map((y) => (
+                      <option key={y} value={y}>
+                        {ACADEMIC_YEAR_LABELS[y]}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={vidFilterSemester}
+                    onChange={(e) => setVidFilterSemester(e.target.value as 'all' | SemesterId)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-white"
+                  >
+                    <option value="all">الترمين</option>
+                    {SEMESTERS.map((s) => (
+                      <option key={s} value={s}>
+                        {SEMESTER_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-              {videos.length === 0 ? (
+              {filteredVideosAdmin.length === 0 ? (
                 <p className="py-10 text-center text-xs text-slate-500">
-                  لم يتم إضافة أي فيديوهات بعد. استخدم النموذج المجاور لإضافة أول فيديو شرح.
+                  لا توجد فيديوهات لهذا الاختيار بعد. استخدم النموذج المجاور لنشر أول فيديو شرح.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {videos.map((v) => (
-                    <div
-                      key={v.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {COURSE_MAP[v.subjectId]?.name} · {DEPARTMENT_LABELS[v.department]} · محاضرة{' '}
-                          {v.lectureOrder}
-                        </p>
-                        <h4 className="mt-1 truncate text-sm font-bold text-slate-900 dark:text-white">
-                          {v.title}
-                        </h4>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-500" dir="ltr">
-                          {v.videoUrl}
-                        </p>
-                      </div>
+                  {filteredVideosAdmin.map((v) => {
+                    const vYear = getRecordAcademicYear(v);
+                    const vSem = getRecordSemester(v);
+                    const vSubjName = getRecordSubjectDisplayName(v);
+                    return (
+                      <div
+                        key={v.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-[#F8FBFF] dark:bg-slate-800/40 p-4"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                            <span className="rounded-full bg-[#007BFF]/10 px-2 py-0.5 text-[#007BFF] dark:text-blue-300">
+                              {ACADEMIC_YEAR_SHORT_LABELS[vYear]} · {SEMESTER_LABELS[vSem]}
+                            </span>
+                            <span className="rounded-full bg-slate-200/70 dark:bg-slate-700 px-2 py-0.5 text-slate-700 dark:text-slate-200">
+                              {vSubjName}
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {DEPARTMENT_LABELS[v.department]} · محاضرة {v.lectureOrder}
+                            </span>
+                          </div>
+                          <h4 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                            {v.title}
+                          </h4>
+                          <p className="truncate text-[11px] text-slate-500" dir="ltr">
+                            {v.videoUrl}
+                          </p>
+                        </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          onClick={() => onPlayVideo(v)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82]"
-                        >
-                          <Play className="h-3.5 w-3.5 fill-current" />
-                          تشغيل داخل المنصة
-                        </button>
-                        <button
-                          onClick={() => void handleDeleteVideo(v.id)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-                          title="حذف الفيديو"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onPlayVideo(v)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#007BFF] px-3 py-2 text-xs font-bold text-white hover:bg-[#0066D6]"
+                          >
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            تشغيل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteVideo(v.id)}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                            title="حذف الفيديو"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -3062,34 +3564,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    المادة الدراسية
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الفرقة الدراسية
                   </label>
                   <select
-                    value={matSubject}
-                    onChange={(e) => setMatSubject(e.target.value as SubjectId)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                    value={matYear}
+                    onChange={(e) => setMatYear(e.target.value as AcademicYearId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    {COURSES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
+                    {ACADEMIC_YEARS.map((y) => (
+                      <option key={y} value={y}>
+                        {ACADEMIC_YEAR_LABELS[y]}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    الترم الدراسي
+                  </label>
+                  <select
+                    value={matSemester}
+                    onChange={(e) => setMatSemester(e.target.value as SemesterId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {SEMESTERS.map((s) => (
+                      <option key={s} value={s}>
+                        {SEMESTER_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     الشعبة المستهدفة
                   </label>
                   <select
                     value={matDept}
                     onChange={(e) => setMatDept(e.target.value as VideoDepartmentFilter)}
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
                   >
-                    <option value="all">الشعبتين (نظم + علوم إدارية)</option>
-                    <option value="mis">شعبة نظم معلومات إدارية</option>
-                    <option value="admin">شعبة علوم إدارية</option>
+                    <option value="all">الشعبتين (نظم + إداريه)</option>
+                    <option value="mis">{DEPARTMENT_DISPLAY_LABELS.mis}</option>
+                    <option value="admin">{DEPARTMENT_DISPLAY_LABELS.admin}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    المادة ({ACADEMIC_YEAR_SHORT_LABELS[matYear]})
+                  </label>
+                  <select
+                    value={matCurriculumSubjectId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setMatCurriculumSubjectId(nextId);
+                      const found = matAvailableSubjects.find((s) => s.id === nextId);
+                      if (found?.interactiveSubjectId) {
+                        setMatSubject(found.interactiveSubjectId);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {matAvailableSubjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -3266,45 +3811,73 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="submit"
                 disabled={savingMat || uploadingMat}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F2A5F] py-3 text-sm font-bold text-white hover:bg-[#173B82] disabled:opacity-60 transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#32B34A] py-3 text-sm font-extrabold text-white hover:bg-[#289a3e] disabled:opacity-60 transition-colors shadow-sm"
               >
                 <Plus className="h-4 w-4" />
                 {savingMat ? 'جاري النشر...' : 'نشر في المادة'}
               </button>
             </form>
 
-            {/* Existing Materials List */}
-            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Existing Materials List with Year/Term/Subject Filters */}
+            <div className="lg:col-span-7 rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  الصور وملفات PDF المنشورة ({materials.length})
+                  الصور وملفات PDF المنشورة ({filteredMaterialsAdmin.length})
                 </h3>
-                <select
-                  value={matFilterSubject}
-                  onChange={(e) => setMatFilterSubject(e.target.value as 'all' | SubjectId)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-white"
-                >
-                  <option value="all">كل المواد</option>
-                  {COURSES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={matFilterYear}
+                    onChange={(e) => setMatFilterYear(e.target.value as 'all' | AcademicYearId)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-white"
+                  >
+                    <option value="all">كل الفرق</option>
+                    {ACADEMIC_YEARS.map((y) => (
+                      <option key={y} value={y}>
+                        {ACADEMIC_YEAR_LABELS[y]}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={matFilterSemester}
+                    onChange={(e) => setMatFilterSemester(e.target.value as 'all' | SemesterId)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-white"
+                  >
+                    <option value="all">الترمين</option>
+                    {SEMESTERS.map((s) => (
+                      <option key={s} value={s}>
+                        {SEMESTER_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={matFilterSubject}
+                    onChange={(e) => setMatFilterSubject(e.target.value as 'all' | SubjectId)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-slate-800 dark:text-white"
+                  >
+                    <option value="all">كل المواد</option>
+                    {COURSES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {materials.filter((m) => matFilterSubject === 'all' || m.subjectId === matFilterSubject).length === 0 ? (
+              {filteredMaterialsAdmin.length === 0 ? (
                 <p className="py-10 text-center text-xs text-slate-500">
                   لا توجد صور ملخصات أو ملفات PDF مضافة لهذا الاختيار بعد.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {materials
-                    .filter((m) => matFilterSubject === 'all' || m.subjectId === matFilterSubject)
-                    .map((mat) => (
+                  {filteredMaterialsAdmin.map((mat) => {
+                    const mYear = getRecordAcademicYear(mat);
+                    const mSem = getRecordSemester(mat);
+                    const mSubjName = getRecordSubjectDisplayName(mat);
+                    return (
                       <div
                         key={mat.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-4"
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-[#F8FBFF] dark:bg-slate-800/40 p-4"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           {mat.materialType === 'image' ? (
@@ -3312,22 +3885,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               src={resolveImageDisplayUrl(mat.fileUrl)}
                               alt={mat.title}
                               referrerPolicy="no-referrer"
-                              className="h-12 w-14 shrink-0 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                              className="h-12 w-14 shrink-0 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
                             />
                           ) : (
-                            <div className="flex h-12 w-14 shrink-0 items-center justify-center rounded-lg bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-400 font-mono-num text-xs font-extrabold">
+                            <div className="flex h-12 w-14 shrink-0 items-center justify-center rounded-xl bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-400 font-mono-num text-xs font-extrabold">
                               PDF
                             </div>
                           )}
 
-                          <div className="min-w-0">
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {COURSE_MAP[mat.subjectId]?.name} · {DEPARTMENT_LABELS[mat.department]} ·{' '}
-                              {mat.materialType === 'pdf' ? 'ملف PDF' : 'صورة ملخص'}
-                            </p>
-                            <h4 className="mt-0.5 truncate text-sm font-bold text-slate-900 dark:text-white">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                              <span className="rounded-full bg-[#007BFF]/10 px-2 py-0.5 text-[#007BFF] dark:text-blue-300">
+                                {ACADEMIC_YEAR_SHORT_LABELS[mYear]} · {SEMESTER_LABELS[mSem]}
+                              </span>
+                              <span className="rounded-full bg-slate-200/70 dark:bg-slate-700 px-2 py-0.5 text-slate-700 dark:text-slate-200">
+                                {mSubjName}
+                              </span>
+                            </div>
+                            <h4 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
                               {mat.title}
                             </h4>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {DEPARTMENT_LABELS[mat.department]} ·{' '}
+                              {mat.materialType === 'pdf' ? 'ملف PDF' : 'صورة ملخص'}
+                            </p>
                           </div>
                         </div>
 
@@ -3336,7 +3917,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             href={mat.fileUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2A5F] px-3 py-2 text-xs font-bold text-white hover:bg-[#173B82]"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#007BFF] px-3 py-2 text-xs font-bold text-white hover:bg-[#0066D6]"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
                             معاينة
@@ -3344,14 +3925,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDeleteMaterial(mat.id)}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-red-200 dark:border-red-900 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                             title="حذف الملف"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
                       </div>
-                    ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -3766,7 +4348,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* TAB 7: EXAM & QUESTION BANK MANAGER */}
       {activeTab === 'exams' && (
-        <ExamManagerTab firebaseUid={firebaseUser.uid} examConfigs={examConfigs} />
+        <ExamManagerTab
+          firebaseUid={firebaseUser.uid}
+          examConfigs={examConfigs}
+          curriculumExams={curriculumExams}
+        />
       )}
 
       {/* TAB 8: SUPPORT MESSAGES INBOX */}
@@ -3787,6 +4373,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           chatLocked={chatLocked}
           chatLockedMessage={chatLockedMessage}
         />
+      )}
+      {/* TAB 10: TEXTBOOKS MANAGER (4 YEARS x 2 SEMESTERS) */}
+      {activeTab === 'textbooks' && (
+        <TextbookManagerTab firebaseUid={firebaseUser.uid} textbooks={textbooks} />
       )}
     </div>
   );

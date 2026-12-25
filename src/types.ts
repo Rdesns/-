@@ -1,5 +1,7 @@
 export type DepartmentId = 'mis' | 'admin';
 export type VideoDepartmentFilter = 'all' | 'mis' | 'admin';
+export type AcademicYearId = 'first' | 'second' | 'third' | 'fourth';
+export type SemesterId = 'term1' | 'term2';
 export type SubjectId = 'law' | 'economics' | 'accounting' | 'management' | 'english1';
 export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'final' | 'tf_small' | 'tf_large';
 export type VideoServerType = 'youtube' | 'gdrive' | 'vimeo' | 'mp4' | 'embed';
@@ -11,7 +13,8 @@ export interface StudentProfile {
   phone: string;
   studentCode: string;
   department: DepartmentId;
-  academicYear: 'first';
+  academicYear: AcademicYearId;
+  semester?: SemesterId;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -55,7 +58,7 @@ export interface SubjectCourse {
   code: string;
   name: string;
   englishName: string;
-  departmentScope: 'مشترك للشعبتين' | 'نظم وعلوم إدارية';
+  departmentScope: 'مشترك للشعبتين' | 'نظم وعلوم إداريه';
   accentColor: string;
   description: string;
   syllabusTopics: string[];
@@ -85,6 +88,10 @@ export interface VideoLecture {
   title: string;
   description: string;
   subjectId: SubjectId;
+  academicYear?: AcademicYearId;
+  semester?: SemesterId;
+  curriculumSubjectId?: string;
+  subjectName?: string;
   department: VideoDepartmentFilter;
   serverType: VideoServerType;
   videoUrl: string;
@@ -103,6 +110,10 @@ export interface StudyMaterial {
   title: string;
   description: string;
   subjectId: SubjectId;
+  academicYear?: AcademicYearId;
+  semester?: SemesterId;
+  curriculumSubjectId?: string;
+  subjectName?: string;
   department: VideoDepartmentFilter;
   materialType: StudyMaterialType;
   fileUrl: string;
@@ -210,7 +221,7 @@ export interface ChatReactionRecord {
 }
 
 export type NotificationType = 'video' | 'material' | 'exam' | 'announcement';
-export type NotificationTargetPage = 'home' | 'course' | 'videos';
+export type NotificationTargetPage = 'home' | 'course' | 'videos' | 'textbooks';
 
 export interface PlatformNotificationRecord {
   id: string;
@@ -218,10 +229,30 @@ export interface PlatformNotificationRecord {
   title: string;
   body: string;
   subjectId: 'all' | SubjectId;
+  academicYear?: AcademicYearId;
+  semester?: SemesterId;
   department: VideoDepartmentFilter;
   targetPage: NotificationTargetPage;
   createdByUid?: string;
   createdAt?: unknown;
+}
+
+export interface TextbookRecord {
+  id: string;
+  title: string;
+  subjectName: string;
+  description: string;
+  academicYear: AcademicYearId;
+  semester: SemesterId;
+  department: VideoDepartmentFilter;
+  author: string;
+  editionYear: string;
+  fileUrl: string;
+  coverUrl: string;
+  itemOrder: number;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface MistakeQuestionRecord {
@@ -243,4 +274,41 @@ export interface MistakeBankRecord {
   mistakes: MistakeQuestionRecord[];
   updatedAt?: unknown;
 }
+
+export interface CurriculumExamRecord {
+  id: string;
+  academicYear: AcademicYearId;
+  semester: SemesterId;
+  department: VideoDepartmentFilter;
+  curriculumSubjectId: string;
+  subjectName: string;
+  title: string;
+  instructions: string;
+  timeLimitMinutes: number;
+  active: boolean;
+  questionCount: number;
+  questions: QuizQuestion[];
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CurriculumExamResultRecord {
+  id: string;
+  examId: string;
+  studentUid: string;
+  studentName: string;
+  academicYear: AcademicYearId;
+  semester: SemesterId;
+  department: DepartmentId;
+  subjectName: string;
+  examTitle: string;
+  score: number;
+  correctAnswers: number;
+  totalQuestions: number;
+  percentage: number;
+  durationSeconds: number;
+  createdAt?: unknown;
+}
+
 

@@ -15,18 +15,17 @@ import {
 import {
   Award,
   Bell,
+  BookMarked,
   BookOpen,
   ChevronLeft,
-  Clock,
+  ClipboardCheck,
   Film,
-  GraduationCap,
   Home,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
-  Play,
-  RotateCcw,
+  Search,
   Share2,
   Shield,
   Sun,
@@ -35,26 +34,50 @@ import {
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthGate } from './components/AuthGate';
 import { CourseWorkspace } from './components/CourseWorkspace';
+import {
+  CurriculumExamLaunchMeta,
+  CurriculumExamRunnerPage,
+} from './components/CurriculumExamRunnerPage';
+import { CurriculumSubjectPage } from './components/CurriculumSubjectPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExamsPage } from './components/ExamsPage';
 import { NotificationsPage } from './components/NotificationsPage';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { QuickSearchModal } from './components/QuickSearchModal';
 import { QuizStartMode } from './components/QuizRunner';
 import { SharePlatformModal } from './components/SharePlatformModal';
 import { StudentChatPage } from './components/StudentChatPage';
 import { StudentGradesPage } from './components/StudentGradesPage';
-import { StudyWheelSection } from './components/StudyWheelSection';
+import { SubjectsPage } from './components/SubjectsPage';
 import { SubjectPickerModal } from './components/SubjectPickerModal';
 import { SupportPage } from './components/SupportPage';
+import { TextbooksPage } from './components/TextbooksPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
-import { COURSE_MAP, COURSES, DEPARTMENT_LABELS, DIFFICULTY_LABELS } from './data/subjects';
+import {
+  ACADEMIC_YEAR_LABELS,
+  CurriculumSubject,
+  DEPARTMENT_DISPLAY_LABELS,
+  getCurriculumSubjects,
+  INSTITUTE_NAME,
+  INSTITUTE_SHORT_NAME,
+  SEMESTER_LABELS,
+} from './data/curriculum';
+import {
+  buildTermQuestionBankExamRecord,
+  getTermQuestionBankTotalCount,
+} from './data/curriculumContent';
+import { COURSE_MAP, COURSES } from './data/subjects';
 import { resolveCourseWithConfigs } from './lib/examConfig';
 import {
-  buildDefaultUpdatedQuizBank,
-  getSubjectTotalPoolCount,
-  getTotalPlatformBankCount,
-} from './lib/questionBankRotator';
+  getRecordAcademicYear,
+  getRecordSemester,
+  matchesNotificationScope,
+  matchesStudentScope,
+} from './lib/curriculumScope';
+import { buildDefaultUpdatedQuizBank } from './lib/questionBankRotator';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
   auth,
@@ -63,25 +86,31 @@ import {
   getFriendlyFirestoreErrorMessage,
   logFirestoreError,
   OperationType,
+  reconnectFirestore,
+  testFirestoreConnection,
 } from './lib/firebase';
 import { timestampToMs } from './lib/formatters';
 import {
   clearQuizDraft,
-  formatDraftTime,
   getAllUserQuizDrafts,
 } from './lib/quizDrafts';
 import {
+  AcademicYearId,
   ChatChannel,
   ChatMessageRecord,
   ChatSettingsRecord,
+  CurriculumExamRecord,
+  CurriculumExamResultRecord,
   ExamConfigRecord,
   PlatformNotificationRecord,
   QuizDifficulty,
   QuizResultRecord,
+  SemesterId,
   StudentProfile,
   StudyMaterial,
   SubjectId,
   SupportMessageRecord,
+  TextbookRecord,
   VideoLecture,
 } from './types';
 
@@ -122,7 +151,12 @@ function writeStoredIdSet(key: string, ids: Set<string>, cap = 250): void {
 
 type PageView =
   | 'home'
+  | 'subjects'
+  | 'exams'
   | 'course'
+  | 'curriculumSubject'
+  | 'examRunner'
+  | 'textbooks'
   | 'videos'
   | 'grades'
   | 'chat'
@@ -164,9 +198,19 @@ function detectDeviceLabel(): string {
 function getCurrentPageLabel(page: PageView, subjectId: SubjectId): string {
   switch (page) {
     case 'home':
-      return 'الرئيسية والمواد';
+      return 'الرئيسية';
+    case 'subjects':
+      return 'المواد الدراسية';
+    case 'exams':
+      return 'الأسئلة والامتحانات';
     case 'course':
       return COURSE_MAP[subjectId]?.name || 'صفحة المادة';
+    case 'curriculumSubject':
+      return 'صفحة المادة';
+    case 'examRunner':
+      return 'الامتحان';
+    case 'textbooks':
+      return 'الكتب الدراسية';
     case 'videos':
       return 'فيديوهات الشرح';
     case 'grades':
@@ -204,17 +248,32 @@ function MainApp() {
   const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
   const [videos, setVideos] = useState<VideoLecture[]>([]);
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
+  const [textbooks, setTextbooks] = useState<TextbookRecord[]>([]);
+  const [loadingTextbooks, setLoadingTextbooks] = useState(false);
   const [examConfigs, setExamConfigs] = useState<Record<string, ExamConfigRecord>>({});
+  const [curriculumExams, setCurriculumExams] = useState<CurriculumExamRecord[]>([]);
+  const [curriculumExamResults, setCurriculumExamResults] = useState<CurriculumExamResultRecord[]>([]);
+  const [activeCurriculumExam, setActiveCurriculumExam] = useState<CurriculumExamRecord | null>(null);
+  const [examLaunchMeta, setExamLaunchMeta] = useState<CurriculumExamLaunchMeta | undefined>(undefined);
+  const [examReturnPage, setExamReturnPage] = useState<PageView>('exams');
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
   const [showSubjectPicker, setShowSubjectPicker] = useState(false);
+  const [selectedCurriculumSubject, setSelectedCurriculumSubject] =
+    useState<CurriculumSubject | null>(null);
+  const [subjectInitialTab, setSubjectInitialTab] = useState<
+    'lessons' | 'videos' | 'exams' | 'books' | undefined
+  >(undefined);
+  const [subjectOpenMistakes, setSubjectOpenMistakes] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<
     | 'students'
     | 'grades'
     | 'videos'
     | 'materials'
+    | 'textbooks'
     | 'exams'
     | 'support'
     | 'chat'
@@ -228,7 +287,7 @@ function MainApp() {
   const [seenNotifIds, setSeenNotifIds] = useState<Set<string>>(() => new Set());
   const [visitUnreadNotifIds, setVisitUnreadNotifIds] = useState<Set<string>>(() => new Set());
   const [chatMessagesMeta, setChatMessagesMeta] = useState<
-    { id: string; senderUid: string; createdAtMs: number }[]
+    { id: string; senderUid: string; channel: ChatChannel; createdAtMs: number }[]
   >([]);
   const [seenChatIds, setSeenChatIds] = useState<Set<string>>(() => new Set());
   const [isAdminUser, setIsAdminUser] = useState(false);
@@ -242,8 +301,23 @@ function MainApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen]);
 
+  const currentUid = firebaseUser?.uid ?? null;
+  const currentEmail = (firebaseUser?.email || '').trim().toLowerCase();
+  const currentEmailVerified = Boolean(firebaseUser?.emailVerified);
+
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    void testFirestoreConnection();
+    const handleOnline = () => {
+      void reconnectFirestore();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUid) {
       setAnnouncement(null);
       setChatSettings(null);
       return;
@@ -278,16 +352,15 @@ function MainApp() {
       unsubAnnouncement();
       unsubChatSettings();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, currentUid]);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !currentUid) {
       setIsAdminUser(false);
       return;
     }
 
-    const lowerEmail = (firebaseUser.email || '').trim().toLowerCase();
-    if (firebaseUser.emailVerified && lowerEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+    if (currentEmailVerified && currentEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
       setIsAdminUser(true);
       return;
     }
@@ -297,7 +370,7 @@ function MainApp() {
     const syncState = () => setIsAdminUser(isUidAdmin || isEmailAdmin);
 
     const unsubUid = onSnapshot(
-      doc(db, 'admins', firebaseUser.uid),
+      doc(db, 'admins', currentUid),
       (snap) => {
         isUidAdmin = snap.exists();
         syncState();
@@ -309,9 +382,9 @@ function MainApp() {
     );
 
     let unsubEmail: (() => void) | undefined;
-    if (firebaseUser.emailVerified && lowerEmail && !lowerEmail.includes('/')) {
+    if (currentEmailVerified && currentEmail && !currentEmail.includes('/')) {
       unsubEmail = onSnapshot(
-        doc(db, 'adminEmails', lowerEmail),
+        doc(db, 'adminEmails', currentEmail),
         (snap) => {
           isEmailAdmin = snap.exists();
           syncState();
@@ -327,7 +400,7 @@ function MainApp() {
       unsubUid();
       if (unsubEmail) unsubEmail();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, currentUid, currentEmail, currentEmailVerified]);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -361,7 +434,15 @@ function MainApp() {
         setSupportMessages([]);
         setVideos([]);
         setMaterials([]);
+        setTextbooks([]);
         setExamConfigs({});
+        setCurriculumExams([]);
+        setCurriculumExamResults([]);
+        setActiveCurriculumExam(null);
+        setExamLaunchMeta(undefined);
+        setSelectedCurriculumSubject(null);
+        setSubjectInitialTab(undefined);
+        setSubjectOpenMistakes(false);
         setNotifications([]);
         setSeenNotifIds(new Set());
         setVisitUnreadNotifIds(new Set());
@@ -379,6 +460,7 @@ function MainApp() {
     setProfileLoadError('');
     const profilePath = `students/${uid}`;
     try {
+      await reconnectFirestore();
       const snap = await getDoc(doc(db, 'students', uid));
       if (snap.exists()) {
         setStudentProfile(snap.data() as StudentProfile);
@@ -399,19 +481,31 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !currentUid) {
       setLoadingProfile(false);
       return;
     }
 
-    const uid = firebaseUser.uid;
+    const uid = currentUid;
     const profilePath = `students/${uid}`;
+    let resolved = false;
     setLoadingProfile(true);
     setProfileLoadError('');
+
+    const timeoutId = window.setTimeout(() => {
+      if (!resolved) {
+        setProfileLoadError(
+          'تعذر الاتصال بقاعدة البيانات خلال المهلة المحددة. تحقق من الإنترنت ثم اضغط إعادة المحاولة.'
+        );
+        setLoadingProfile(false);
+      }
+    }, 12_000);
 
     const unsubProfile = onSnapshot(
       doc(db, 'students', uid),
       (snap) => {
+        resolved = true;
+        window.clearTimeout(timeoutId);
         if (snap.exists()) {
           setStudentProfile(snap.data() as StudentProfile);
         } else {
@@ -421,6 +515,8 @@ function MainApp() {
         setLoadingProfile(false);
       },
       (err) => {
+        resolved = true;
+        window.clearTimeout(timeoutId);
         logFirestoreError(err, OperationType.GET, profilePath);
         setProfileLoadError(
           getFriendlyFirestoreErrorMessage(
@@ -432,11 +528,14 @@ function MainApp() {
       }
     );
 
-    return unsubProfile;
-  }, [authReady, firebaseUser]);
+    return () => {
+      window.clearTimeout(timeoutId);
+      unsubProfile();
+    };
+  }, [authReady, currentUid]);
 
   const hasStudentProfile = Boolean(studentProfile);
-  const currentUid = firebaseUser?.uid ?? null;
+  const studentAcademicYear: AcademicYearId = studentProfile?.academicYear || 'first';
 
   useEffect(() => {
     if (!authReady || !currentUid || !hasStudentProfile) {
@@ -501,6 +600,26 @@ function MainApp() {
       }
     );
 
+    setLoadingTextbooks(true);
+    const textbooksQuery = query(
+      collection(db, 'textbooks'),
+      where('department', 'in', ['all', 'mis', 'admin']),
+      limit(200)
+    );
+    const unsubTextbooks = onSnapshot(
+      textbooksQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as TextbookRecord);
+        list.sort((a, b) => a.itemOrder - b.itemOrder);
+        setTextbooks(list);
+        setLoadingTextbooks(false);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'textbooks');
+        setLoadingTextbooks(false);
+      }
+    );
+
     const examConfigsQuery = query(
       collection(db, 'examConfigs'),
       where('subjectId', 'in', ['law', 'economics', 'accounting', 'management', 'english1']),
@@ -517,6 +636,44 @@ function MainApp() {
       },
       (err) => {
         logFirestoreError(err, OperationType.LIST, 'examConfigs');
+      }
+    );
+
+    const curriculumExamsQuery = query(
+      collection(db, 'curriculumExams'),
+      where('department', 'in', ['all', 'mis', 'admin']),
+      limit(200)
+    );
+    const unsubCurriculumExams = onSnapshot(
+      curriculumExamsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as CurriculumExamRecord);
+        list.sort(
+          (a, b) =>
+            timestampToMs(b.updatedAt ?? b.createdAt) -
+            timestampToMs(a.updatedAt ?? a.createdAt)
+        );
+        setCurriculumExams(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'curriculumExams');
+      }
+    );
+
+    const curriculumExamResultsQuery = query(
+      collection(db, 'curriculumExamResults'),
+      where('studentUid', '==', currentUid),
+      limit(100)
+    );
+    const unsubCurriculumExamResults = onSnapshot(
+      curriculumExamResultsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as CurriculumExamResultRecord);
+        list.sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
+        setCurriculumExamResults(list);
+      },
+      (err) => {
+        logFirestoreError(err, OperationType.LIST, 'curriculumExamResults');
       }
     );
 
@@ -571,6 +728,7 @@ function MainApp() {
           return {
             id: data.id || d.id,
             senderUid: data.senderUid || '',
+            channel: data.channel || 'general',
             createdAtMs: timestampToMs(data.createdAt),
           };
         });
@@ -604,7 +762,10 @@ function MainApp() {
       unsubResults();
       unsubVideos();
       unsubMaterials();
+      unsubTextbooks();
       unsubExamConfigs();
+      unsubCurriculumExams();
+      unsubCurriculumExamResults();
       unsubSupport();
       unsubNotifications();
       unsubChatBadge();
@@ -773,13 +934,18 @@ function MainApp() {
 
   if (!authReady || (firebaseUser && loadingProfile)) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#EBF5FF] dark:bg-[#0B1220] flex items-center justify-center p-6">
         <div className="text-center space-y-3">
-          <div className="mx-auto h-12 w-12 rounded-2xl bg-[#0F2A5F] text-white flex items-center justify-center animate-pulse">
-            <GraduationCap className="h-6 w-6" />
+          <div className="mx-auto h-14 w-14 rounded-full bg-[#007BFF] overflow-hidden shadow-lg shadow-[#007BFF]/25 animate-pulse">
+            <img
+              src="/src/assets/images/institute_books_emblem_1798238261882.jpg"
+              alt={INSTITUTE_SHORT_NAME}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover scale-110"
+            />
           </div>
-          <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-            جاري تجهيز منصة أكاديمية أوسيم...
+          <p className="text-sm font-bold text-[#0D3B8E] dark:text-sky-300">
+            جاري تجهيز منصة {INSTITUTE_NAME}...
           </p>
         </div>
       </div>
@@ -788,8 +954,8 @@ function MainApp() {
 
   if (firebaseUser && profileLoadError) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 text-center shadow-sm space-y-4">
+      <div className="min-h-screen bg-[#EBF5FF] dark:bg-[#0B1220] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 text-center shadow-lg space-y-4">
           <div className="mx-auto h-12 w-12 rounded-2xl bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center">
             <Shield className="h-6 w-6" />
           </div>
@@ -802,13 +968,13 @@ function MainApp() {
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               onClick={() => void loadStudentData(firebaseUser.uid)}
-              className="rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82]"
+              className="rounded-2xl bg-[#007BFF] px-5 py-2.5 text-xs font-extrabold text-white hover:bg-[#0066DB]"
             >
               إعادة المحاولة
             </button>
             <button
               onClick={() => void handleSignOut()}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              className="rounded-2xl border border-slate-200 dark:border-slate-700 px-5 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               تبديل الحساب
             </button>
@@ -824,6 +990,8 @@ function MainApp() {
         <AuthGate
           firebaseUser={firebaseUser}
           studentProfile={studentProfile}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
           onProfileSaved={(profile) => {
             setStudentProfile(profile);
           }}
@@ -880,31 +1048,67 @@ function MainApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const studentSemester: SemesterId = studentProfile.semester || 'term1';
+  const isFirstYearStudent = studentAcademicYear === 'first';
+  const isYear1Term1 = isFirstYearStudent && studentSemester === 'term1';
+
+  // Strict zero-leak isolation on all student-facing screens (even for admin previewing a year/term)
   const studentVisibleVideos = videos
-    .filter((v) => v.department === 'all' || v.department === studentProfile.department)
+    .filter((v) =>
+      matchesStudentScope(v, studentAcademicYear, studentSemester, studentProfile.department)
+    )
     .sort((a, b) => a.lectureOrder - b.lectureOrder);
 
-  const studentVisibleNotifications = isAdminUser
-    ? notifications
-    : notifications.filter(
-        (n) => n.department === 'all' || n.department === studentProfile.department
-      );
+  const studentVisibleMaterials = materials.filter((m) =>
+    matchesStudentScope(m, studentAcademicYear, studentSemester, studentProfile.department)
+  );
+
+  const myTextbooks = textbooks.filter(
+    (b) =>
+      b.academicYear === studentAcademicYear &&
+      b.semester === studentSemester &&
+      (b.department === 'all' || b.department === studentProfile.department)
+  );
+
+  const myCurriculumExams = curriculumExams.filter(
+    (e) =>
+      e.active &&
+      e.academicYear === studentAcademicYear &&
+      e.semester === studentSemester &&
+      (e.department === 'all' || e.department === studentProfile.department)
+  );
+
+  const studentVisibleNotifications = notifications.filter((n) =>
+    matchesNotificationScope(n, studentAcademicYear, studentSemester, studentProfile.department)
+  );
 
   const unreadNotifCount = studentVisibleNotifications.filter(
     (n) => !seenNotifIds.has(n.id)
   ).length;
 
-  const unreadChatCount = chatMessagesMeta.filter(
-    (m) => m.senderUid !== currentUid && !seenChatIds.has(m.id)
-  ).length;
+  const unreadChatCount = chatMessagesMeta.filter((m) => {
+    if (m.senderUid === currentUid || seenChatIds.has(m.id)) return false;
+    if (isAdminUser) return true;
+    if (m.channel === 'general') return true;
+    if (m.channel === 'mis' || m.channel === 'admin') {
+      return m.channel === studentProfile.department;
+    }
+    return isYear1Term1;
+  }).length;
 
   const handleNavigateNotification = (notif: PlatformNotificationRecord) => {
     markAllNotificationsRead();
+    if (notif.targetPage === 'textbooks') {
+      navigateTo('textbooks');
+      return;
+    }
     if (notif.subjectId !== 'all') {
       if (notif.targetPage === 'videos') {
         navigateTo('videos');
-      } else {
+      } else if (isAdminUser || isYear1Term1) {
         openCourse(notif.subjectId);
+      } else {
+        navigateTo('home');
       }
       return;
     }
@@ -915,147 +1119,236 @@ function MainApp() {
     }
   };
 
+  const myTermSubjects = getCurriculumSubjects({
+    academicYear: studentAcademicYear,
+    semester: studentSemester,
+    department: studentProfile.department,
+  });
+
+  const myTermQuestionCount = getTermQuestionBankTotalCount(myTermSubjects);
+
+  const openCurriculumSubjectPage = (
+    subject: CurriculumSubject,
+    initialTab?: 'lessons' | 'videos' | 'exams' | 'books',
+    openMistakes = false
+  ) => {
+    setSelectedCurriculumSubject(subject);
+    setSubjectInitialTab(initialTab);
+    setSubjectOpenMistakes(openMistakes);
+    setPage('curriculumSubject');
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCurriculumExamPage = (
+    exam: CurriculumExamRecord,
+    meta?: CurriculumExamLaunchMeta
+  ) => {
+    if (page !== 'examRunner') {
+      setExamReturnPage(page);
+    }
+    setActiveCurriculumExam(exam);
+    setExamLaunchMeta(
+      meta?.mistakeBankSubjectKey
+        ? {
+            ...meta,
+            onOpenMistakesBank: () => {
+              const target =
+                myTermSubjects.find((s) => s.id === meta.mistakeBankSubjectKey) ||
+                selectedCurriculumSubject;
+              if (target) {
+                openCurriculumSubjectPage(target, 'exams', true);
+              } else {
+                navigateTo('exams');
+              }
+            },
+          }
+        : meta
+    );
+    setPage('examRunner');
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartTermQuestionBank = (maxQuestions = 50) => {
+    const bankExam = buildTermQuestionBankExamRecord(
+      studentAcademicYear,
+      studentSemester,
+      studentProfile.department,
+      myTermSubjects,
+      maxQuestions
+    );
+    if (bankExam) {
+      openCurriculumExamPage(bankExam);
+    }
+  };
+
   return (
     <div
-      className={`min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
+      className={`min-h-screen w-full max-w-full overflow-x-clip bg-[#EBF5FF] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
         page === 'chat' ? 'pb-16 md:pb-2' : 'pb-24 md:pb-10'
       }`}
     >
-      {/* Top Bar with 3-Line Menu Trigger */}
-      <header className="sticky top-0 z-30 w-full border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-3 sm:gap-6 px-3.5 sm:px-6 md:px-8">
-          {/* Zone 1: 3-Line Menu + Brand Wordmark */}
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Bassthalk-Style Floating Electric Blue Pill Header */}
+      <div className="sticky top-0 z-30 w-full px-2.5 pt-2.5 sm:px-5 sm:pt-3">
+        <header className="mx-auto flex h-14 sm:h-16 w-full max-w-7xl items-center justify-between gap-2.5 sm:gap-5 rounded-full bg-[#007BFF] dark:bg-[#0264CE] px-3 sm:px-5 shadow-lg shadow-[#007BFF]/25">
+          {/* Zone 1: Hamburger Menu + Circular Emblem + Wordmark */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/15 transition-colors"
               aria-label="فتح قائمة التنقل"
               title="القائمة"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-5 w-5 sm:h-6 sm:w-6" />
             </button>
             <button
               onClick={() => navigateTo('home')}
-              className="truncate text-base sm:text-lg font-extrabold tracking-tight text-[#0F2A5F] dark:text-white whitespace-nowrap"
+              className="flex items-center gap-2 min-w-0"
             >
-              أكاديمية أوسيم
+              <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full overflow-hidden bg-white/15 ring-2 ring-white/40 shrink-0">
+                <img
+                  src="/src/assets/images/institute_books_emblem_1798238261882.jpg"
+                  alt={INSTITUTE_SHORT_NAME}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover scale-110"
+                />
+              </div>
+              <span className="truncate font-display text-sm sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
+                {INSTITUTE_SHORT_NAME}
+              </span>
             </button>
           </div>
 
-          {/* Zone 2: Concise Single-Line Desktop Navigation Links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
+          {/* Zone 2: Clean Single-Line Desktop Navigation Links */}
+          <nav className="hidden lg:flex items-center gap-4 text-sm font-bold text-white/90">
             <button
               onClick={() => navigateTo('home')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
-                page === 'home' || page === 'course'
-                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
+                page === 'home'
+                  ? 'text-white underline underline-offset-8 decoration-2'
+                  : ''
+              }`}
+            >
+              الرئيسية
+            </button>
+            <button
+              onClick={() => navigateTo('subjects')}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
+                page === 'subjects' || page === 'course'
+                  ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
               المواد الدراسية
             </button>
             <button
-              onClick={() => navigateTo('videos')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
-                page === 'videos'
-                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+              onClick={() => navigateTo('exams')}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
+                page === 'exams'
+                  ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              فيديوهات الشرح
+              الأسئلة والامتحانات
+            </button>
+            <button
+              onClick={() => navigateTo('textbooks')}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
+                page === 'textbooks'
+                  ? 'text-white underline underline-offset-8 decoration-2'
+                  : ''
+              }`}
+            >
+              الكتب
+            </button>
+            <button
+              onClick={() => navigateTo('videos')}
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
+                page === 'videos'
+                  ? 'text-white underline underline-offset-8 decoration-2'
+                  : ''
+              }`}
+            >
+              الفيديوهات
             </button>
             <button
               onClick={() => navigateTo('grades')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
                 page === 'grades'
-                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+                  ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              درجاتي وحسابي
+              درجاتي
             </button>
             <button
               onClick={() => navigateTo('chat')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-white ${
                 page === 'chat'
-                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+                  ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              <span>محادثة الطلاب</span>
+              <span>المحادثة</span>
               {unreadChatCount > 0 && (
-                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono-num text-[10px] font-extrabold text-white">
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#32B34A] px-1 font-mono-num text-[10px] font-extrabold text-white">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
                 </span>
               )}
             </button>
             <button
               onClick={() => navigateTo('admin')}
-              className={`whitespace-nowrap shrink-0 transition-colors hover:text-[#0F2A5F] dark:hover:text-white ${
+              className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
                 page === 'admin'
-                  ? 'text-[#0F2A5F] dark:text-white underline underline-offset-8 decoration-2'
+                  ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
             >
-              صفحة الأدمن
+              الأدمن
             </button>
           </nav>
 
-          {/* Zone 3: Compact Action Cluster */}
+          {/* Zone 3: Circular Search Button + Notifications + Yellow Sun Toggle */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
-              onClick={() => setShowShareModal(true)}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 sm:px-3 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap shrink-0"
-              title="مشاركة رابط المنصة مع الدفعة"
-              aria-label="مشاركة رابط المنصة مع الدفعة"
+              type="button"
+              onClick={() => setShowQuickSearch(true)}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#DCE6F1] text-slate-900 hover:bg-white transition-colors shadow-sm"
+              aria-label="البحث في المواد والكتب"
+              title="بحث سريع"
             >
-              <Share2 className="h-4 w-4" />
-              <span className="hidden sm:inline">مشاركة للدفعة</span>
+              <Search className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
-            <PWAInstallButton />
             <button
               onClick={() => navigateTo('notifications')}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+              className={`relative flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                 page === 'notifications'
-                  ? 'border-[#0F2A5F] bg-[#0F2A5F] text-white dark:border-blue-500 dark:bg-blue-600'
-                  : unreadNotifCount > 0
-                  ? 'border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60'
-                  : 'border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-white text-[#007BFF]'
+                  : 'text-white hover:bg-white/15'
               }`}
               aria-label="صفحة الإشعارات"
               title="الإشعارات والتحديثات"
             >
-              <Bell className="h-4 w-4" />
+              <Bell className="h-5 w-5" />
               {unreadNotifCount > 0 && (
-                <>
-                  <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-red-500 opacity-75 animate-ping" />
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono-num text-[10px] font-extrabold text-white shadow-sm">
-                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-                  </span>
-                </>
+                <span className="absolute top-0.5 right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 font-mono-num text-[10px] font-extrabold text-white ring-2 ring-[#007BFF]">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                </span>
               )}
             </button>
             <button
               onClick={() => setDarkMode((d) => !d)}
-              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-yellow-300 hover:bg-white/15 transition-colors"
               aria-label="تبديل الوضع الليلي"
               title="تبديل المظهر"
             >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              onClick={() => void handleSignOut()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-2.5 sm:px-3.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors whitespace-nowrap shrink-0"
-              aria-label="تسجيل الخروج"
-              title="تسجيل الخروج"
-            >
-              <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">خروج</span>
+              {darkMode ? <Moon className="h-5 w-5 text-white" /> : <Sun className="h-5 w-5" />}
             </button>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
       {/* Platform Announcement Banner */}
       {announcement?.active && announcement?.message?.trim() && (
@@ -1082,198 +1375,346 @@ function MainApp() {
           className="anim-page-enter"
         >
         {page === 'home' && (
-          <div className="space-y-8">
-            {/* Academic Hero Split */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm items-stretch">
-              <div className="lg:col-span-7 p-6 md:p-8 flex flex-col justify-between space-y-5">
-                <div>
-                  <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                    أهلاً بك، {studentProfile.fullName} · {DEPARTMENT_LABELS[studentProfile.department]}
-                  </p>
-                  <h1 className="mt-2 text-2xl md:text-4xl font-extrabold text-slate-900 dark:text-white leading-tight text-balance">
-                    منصة المذاكرة والاختبارات — الفرقة الأولى معهد أوسيم
+          <div className="space-y-7 sm:space-y-9">
+            {/* Serene, Decluttered Bassthalk-Style Welcome Hero */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-hidden shadow-md shadow-[#007BFF]/5 items-center">
+              <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center space-y-5">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                    <span className="rounded-full bg-[#EBF5FF] dark:bg-blue-950/60 px-3.5 py-1 text-[#007BFF] dark:text-sky-300">
+                      {ACADEMIC_YEAR_LABELS[studentAcademicYear]} · {SEMESTER_LABELS[studentSemester]}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('grades')}
+                      className="text-slate-500 dark:text-slate-400 hover:text-[#007BFF] dark:hover:text-sky-300 underline underline-offset-4 transition-colors"
+                    >
+                      تغيير الفرقة أو الترم
+                    </button>
+                  </div>
+
+                  <h1 className="font-display text-2xl sm:text-4xl font-black text-[#0F1E36] dark:text-white leading-tight text-balance">
+                    أهلاً بك يا{' '}
+                    <span className="text-[#007BFF] dark:text-sky-400">
+                      {(studentProfile.fullName || 'طالب').split(' ')[0]}
+                    </span>
                   </h1>
-                  <p className="mt-3 text-sm md:text-base leading-relaxed text-slate-600 dark:text-slate-300">
-                    اختر أي مادة للوصول الفوري إلى الشرح التفصيلي، الملخصات المركزة، فيديوهات الشرح المدمجة، وبنوك الأسئلة المتدرجة (سهل · متوسط · صعب · صح وغلط · امتحان فاينل).
+
+                  <p className="text-sm sm:text-base leading-relaxed text-slate-600 dark:text-slate-300 max-w-xl">
+                    كل ما تحتاجه للتفوق في {ACADEMIC_YEAR_LABELS[studentAcademicYear]} ({SEMESTER_LABELS[studentSemester]} · {DEPARTMENT_DISPLAY_LABELS[studentProfile.department]}) مرتب في صفحات منفصلة سهلة وسريعة.
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
-                    onClick={() => setShowSubjectPicker(true)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#0F2A5F] px-5 py-3 text-sm font-bold text-white hover:bg-[#173B82] transition-colors min-h-[44px]"
+                    type="button"
+                    onClick={() => navigateTo('subjects')}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-[#32B34A] px-7 py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#32B34A]/25 hover:bg-[#289A3D] transition-colors min-h-[48px]"
                   >
                     <BookOpen className="h-4 w-4" />
                     ابدأ المذاكرة الآن
                   </button>
                   <button
-                    onClick={() => setPage('videos')}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-5 py-3 text-sm font-bold text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors min-h-[44px]"
-                  >
-                    <Film className="h-4 w-4 text-[#0F2A5F] dark:text-blue-400" />
-                    مشاهدة فيديوهات الشرح ({videos.length})
-                  </button>
-                  <button
+                    type="button"
                     onClick={() => setShowShareModal(true)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 px-5 py-3 text-sm font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors min-h-[44px]"
+                    className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-5 py-3.5 text-sm font-bold text-slate-700 dark:text-slate-200 hover:border-[#007BFF] transition-colors min-h-[48px]"
                   >
-                    <Share2 className="h-4 w-4" />
-                    مشاركة للدفعة
+                    <Share2 className="h-4 w-4 text-[#007BFF]" />
+                    مشاركة المنصة
                   </button>
                   <PWAInstallButton variant="banner" />
                 </div>
               </div>
 
-              <div className="lg:col-span-5 relative min-h-[220px] bg-slate-900">
+              <div className="lg:col-span-5 bg-[#EBF5FF] dark:bg-slate-800/40 p-5 flex items-center justify-center self-stretch">
                 <img
-                  src="/src/assets/images/hero_campus_academy_1797197700648.jpg"
+                  src="/src/assets/images/bassthalk_hero_illustration_1798238261037.jpg"
                   alt="بيئة المذاكرة الجامعية"
                   referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
+                  className="w-full max-w-sm h-auto rounded-2xl object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
               </div>
             </section>
 
-            {/* Unfinished Exam Quick Recovery Banner */}
-            {latestQuizDraft && (() => {
-              const draftCourse = COURSE_MAP[latestQuizDraft.subjectId];
-              const answeredCount = Object.keys(latestQuizDraft.answers).length;
-              return (
-                <section className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/35 p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm anim-fade-in">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-slate-950">
-                      <Clock className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 space-y-0.5">
-                      <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                        لديك امتحان غير مكتمل — {draftCourse?.name || 'مادة دراسية'} ({DIFFICULTY_LABELS[latestQuizDraft.difficulty]})
-                      </h2>
-                      <p className="text-xs text-amber-900/90 dark:text-amber-200">
-                        توقفت عند سؤال {latestQuizDraft.currentIndex + 1} من {latestQuizDraft.totalQuestions} · تم حل {answeredCount} · الوقت المتبقي{' '}
-                        <span className="font-mono-num font-bold">
-                          {formatDraftTime(latestQuizDraft.secondsLeft)}
-                        </span>
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openSavedQuiz(latestQuizDraft.subjectId, latestQuizDraft.difficulty, 'fresh')
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-amber-100/60 dark:hover:bg-slate-800 transition-colors min-h-[42px]"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      إعادة من البداية
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openSavedQuiz(latestQuizDraft.subjectId, latestQuizDraft.difficulty, 'resume')
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#173B82] transition-colors min-h-[42px]"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      استكمال الامتحان
-                    </button>
-                  </div>
-                </section>
-              );
-            })()}
-
-            {/* Full-Width 4-Column KPI Strip */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">مواد الترم المقررة</p>
-                <p className="mt-2 font-mono-num text-2xl font-extrabold text-slate-900 dark:text-white">
-                  5 مواد
-                </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">بنك الأسئلة الشامل</p>
-                <p className="mt-2 font-mono-num text-2xl font-extrabold text-[#0F2A5F] dark:text-blue-400">
-                  {getTotalPlatformBankCount().toLocaleString('en-US')} سؤال
-                </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">اختباراتك المحلولة</p>
-                <p className="mt-2 font-mono-num text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-                  {studentResults.length}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">فيديوهات الشرح</p>
-                <p className="mt-2 font-mono-num text-2xl font-extrabold text-amber-600 dark:text-amber-400">
-                  {videos.length}
-                </p>
-              </div>
-            </section>
-
-            {/* Interactive 5-Subject Study Wheel */}
-            <StudyWheelSection onSelectCourse={openCourse} />
-
-            {/* 5 Subjects Grid */}
+            {/* Primary 4-Page Hub Grid — Every Section Opens in Its Own Dedicated Page */}
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
-                    المواد الدراسية للفرقة الأولى
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    محتوى متكامل لشعبتي نظم المعلومات الإدارية والعلوم الإدارية
-                  </p>
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h2 className="text-lg sm:text-xl font-black text-[#0F1E36] dark:text-white">
+                  أقسام المنصة
+                </h2>
+                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  اختر القسم لفتح صفحته الخاصة
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('subjects')}
+                  className="group text-right rounded-3xl bg-[#007BFF] text-white p-6 shadow-md shadow-[#007BFF]/20 hover:bg-[#006BE0] transition-all flex flex-col justify-between min-h-[175px]"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20">
+                      <BookOpen className="h-6 w-6" />
+                    </div>
+                    <span className="font-mono-num text-sm font-black bg-white/20 rounded-full px-3 py-1">
+                      {myTermSubjects.length} مواد
+                    </span>
+                  </div>
+                  <div className="space-y-1 pt-5">
+                    <h3 className="text-lg font-black">المواد الدراسية</h3>
+                    <p className="text-xs text-white/85 flex items-center justify-between gap-2">
+                      <span>الشرح التفصيلي ومقررات الترم</span>
+                      <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('exams')}
+                  className="group text-right rounded-3xl border border-[#32B34A]/20 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#32B34A] hover:shadow-md transition-all flex flex-col justify-between min-h-[175px]"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-[#32B34A] dark:text-emerald-400">
+                      <ClipboardCheck className="h-6 w-6" />
+                    </div>
+                    <span className="font-mono-num text-xs font-extrabold text-[#32B34A] dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-full px-3 py-1">
+                      {myTermQuestionCount.toLocaleString('en-US')} سؤال
+                    </span>
+                  </div>
+                  <div className="space-y-1 pt-5">
+                    <h3 className="text-lg font-black text-[#0F1E36] dark:text-white">
+                      الأسئلة والامتحانات
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                      <span>بنك الأسئلة وامتحانات الترم</span>
+                      <ChevronLeft className="h-4 w-4 text-[#32B34A] transition-transform group-hover:-translate-x-1" />
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('textbooks')}
+                  className="group text-right rounded-3xl bg-[#C8ECFF] dark:bg-[#13284A] text-[#0F1E36] dark:text-white p-6 hover:brightness-95 transition-all flex flex-col justify-between min-h-[175px]"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/70 dark:bg-sky-900/60 text-[#0D3B8E] dark:text-sky-300">
+                      <BookMarked className="h-6 w-6" />
+                    </div>
+                    <span className="font-mono-num text-xs font-extrabold text-[#0D3B8E] dark:text-sky-200 bg-white/70 dark:bg-sky-900/60 rounded-full px-3 py-1">
+                      {myTextbooks.length} كتاب
+                    </span>
+                  </div>
+                  <div className="space-y-1 pt-5">
+                    <h3 className="text-lg font-black">الكتب الدراسية</h3>
+                    <p className="text-xs text-[#0D3B8E]/80 dark:text-sky-200/80 flex items-center justify-between gap-2">
+                      <span>كتب الترم بصيغة PDF</span>
+                      <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('videos')}
+                  className="group text-right rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#007BFF] hover:shadow-md transition-all flex flex-col justify-between min-h-[175px]"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 text-[#007BFF] dark:text-blue-300">
+                      <Film className="h-6 w-6" />
+                    </div>
+                    <span className="font-mono-num text-xs font-extrabold text-[#007BFF] dark:text-blue-300 bg-[#EBF5FF] dark:bg-blue-950/50 rounded-full px-3 py-1">
+                      {studentVisibleVideos.length} فيديو
+                    </span>
+                  </div>
+                  <div className="space-y-1 pt-5">
+                    <h3 className="text-lg font-black text-[#0F1E36] dark:text-white">
+                      فيديوهات الشرح
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                      <span>محاضرات مرئية مخصصة للترم</span>
+                      <ChevronLeft className="h-4 w-4 text-[#007BFF] transition-transform group-hover:-translate-x-1" />
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            {/* Secondary Clean Shortcut Row */}
+            <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => navigateTo('grades')}
+                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 text-[#0D3B8E] dark:text-blue-300">
+                    <Award className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white">
+                      درجاتي وحسابي
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      سجل درجاتك وتعديل الفرقة والترم
+                    </p>
+                  </div>
                 </div>
-              </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#007BFF] transition-transform group-hover:-translate-x-1" />
+              </button>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {COURSES.map((course) => {
-                  const courseResults = studentResults.filter((r) => r.subjectId === course.id);
-                  const bestPercent =
-                    courseResults.length > 0
-                      ? Math.max(...courseResults.map((r) => r.percentage))
-                      : null;
-
-                  return (
-                    <button
-                      key={course.id}
-                      onClick={() => openCourse(course.id)}
-                      className="group text-right rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm hover:border-[#0F2A5F] dark:hover:border-blue-500 hover:shadow-md anim-card-interactive flex flex-col justify-between"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                          <span className="font-mono-num font-bold" style={{ color: course.accentColor }}>
-                            {course.code}
-                          </span>
-                          <span>{course.departmentScope}</span>
-                        </div>
-
-                        <h3 className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white group-hover:text-[#0F2A5F] dark:group-hover:text-blue-400 transition-colors">
-                          {course.name}
-                        </h3>
-                        <p className="text-xs text-slate-400 mt-0.5">{course.englishName}</p>
-                        <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-2">
-                          {course.description}
-                        </p>
-                      </div>
-
-                      <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {course.lessons.length} محاضرات · {course.summaries.length} ملخصات ·{' '}
-                          {getSubjectTotalPoolCount(course.id)} سؤالاً
+              <button
+                type="button"
+                onClick={() => navigateTo('chat')}
+                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-[#32B34A] dark:text-emerald-400">
+                    <MessageSquare className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white flex items-center gap-2">
+                      <span>محادثة الطلاب</span>
+                      {unreadChatCount > 0 && (
+                        <span className="rounded-full bg-[#32B34A] px-2 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                          {unreadChatCount > 9 ? '9+' : unreadChatCount}
                         </span>
-                        <span className="inline-flex items-center gap-1 font-bold text-[#0F2A5F] dark:text-blue-400 shrink-0">
-                          {bestPercent !== null ? `أعلى درجة ${bestPercent}%` : 'دخول المادة'}
-                          <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-1" />
+                      )}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      نقاش ومذاكرة جماعية مع دفعتك
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#007BFF] transition-transform group-hover:-translate-x-1" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateTo('notifications')}
+                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400">
+                    <Bell className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white flex items-center gap-2">
+                      <span>الإشعارات والتنبيهات</span>
+                      {unreadNotifCount > 0 && (
+                        <span className="rounded-full bg-red-600 px-2 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                          {unreadNotifCount}
                         </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      )}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      آخر التحديثات المضافة لفرقتك
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-[#007BFF] transition-transform group-hover:-translate-x-1" />
+              </button>
             </section>
           </div>
+        )}
+
+        {page === 'subjects' && (
+          <SubjectsPage
+            student={studentProfile}
+            academicYear={studentAcademicYear}
+            semester={studentSemester}
+            subjects={myTermSubjects}
+            textbooks={myTextbooks}
+            curriculumExams={myCurriculumExams}
+            studentResults={studentResults}
+            curriculumExamResults={curriculumExamResults}
+            isAdminUser={isAdminUser}
+            onSelectCourse={openCourse}
+            onSelectCurriculumSubject={(subject) => openCurriculumSubjectPage(subject)}
+            onOpenChangeScope={() => navigateTo('grades')}
+            onOpenAdminTextbooks={() => {
+              setAdminInitialTab('textbooks');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {page === 'exams' && (
+          <ExamsPage
+            student={studentProfile}
+            academicYear={studentAcademicYear}
+            semester={studentSemester}
+            subjects={myTermSubjects}
+            curriculumExams={myCurriculumExams}
+            studentResults={studentResults}
+            curriculumExamResults={curriculumExamResults}
+            latestQuizDraft={latestQuizDraft}
+            isAdminUser={isAdminUser}
+            onStartTermBank={handleStartTermQuestionBank}
+            onStartExam={(exam) => openCurriculumExamPage(exam)}
+            onOpenCourse={openCourse}
+            onOpenCurriculumSubject={(subject, initialTab) =>
+              openCurriculumSubjectPage(subject, initialTab)
+            }
+            onOpenSavedQuiz={openSavedQuiz}
+            onOpenAdminExams={() => {
+              setAdminInitialTab('exams');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {page === 'curriculumSubject' && selectedCurriculumSubject && (
+          <CurriculumSubjectPage
+            subject={selectedCurriculumSubject}
+            student={studentProfile}
+            textbooks={myTextbooks}
+            videos={studentVisibleVideos}
+            materials={studentVisibleMaterials}
+            exams={myCurriculumExams}
+            examResults={curriculumExamResults}
+            isAdminUser={isAdminUser}
+            initialTab={subjectInitialTab}
+            initialOpenMistakes={subjectOpenMistakes}
+            onInitialMistakesConsumed={() => setSubjectOpenMistakes(false)}
+            onPlayVideo={(vid) => setActiveVideo(vid)}
+            onStartExam={(exam, meta) => openCurriculumExamPage(exam, meta)}
+            onOpenAdminVideos={() => {
+              setAdminInitialTab('videos');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenAdminExams={() => {
+              setAdminInitialTab('exams');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenTextbooksPage={() => navigateTo('textbooks')}
+            onOpenAdminTextbooks={() => {
+              setAdminInitialTab('textbooks');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBack={() => navigateTo('subjects')}
+          />
+        )}
+
+        {page === 'examRunner' && activeCurriculumExam && (
+          <CurriculumExamRunnerPage
+            exam={activeCurriculumExam}
+            student={studentProfile}
+            meta={examLaunchMeta}
+            onResultSaved={(res) =>
+              setCurriculumExamResults((prev) =>
+                prev.some((r) => r.id === res.id) ? prev : [res, ...prev]
+              )
+            }
+            onBack={() => navigateTo(examReturnPage)}
+          />
         )}
 
         {page === 'course' && (
@@ -1282,8 +1723,12 @@ function MainApp() {
             course={activeCourse}
             student={studentProfile}
             studentResults={studentResults}
-            videos={videos}
-            materials={materials}
+            videos={videos.filter(
+              (v) => getRecordAcademicYear(v) === 'first' && getRecordSemester(v) === 'term1'
+            )}
+            materials={materials.filter(
+              (m) => getRecordAcademicYear(m) === 'first' && getRecordSemester(m) === 'term1'
+            )}
             isAdminUser={isAdminUser}
             initialQuizDifficulty={
               pendingQuizLaunch && pendingQuizLaunch.subjectId === activeCourse.id
@@ -1297,7 +1742,7 @@ function MainApp() {
             }
             onInitialQuizConsumed={() => setPendingQuizLaunch(null)}
             onDraftChange={() => setDraftRefreshTick((t) => t + 1)}
-            onBack={() => navigateTo('home')}
+            onBack={() => navigateTo('subjects')}
             onResultSaved={(res) =>
               setStudentResults((prev) => (prev.some((r) => r.id === res.id) ? prev : [res, ...prev]))
             }
@@ -1308,14 +1753,43 @@ function MainApp() {
               setPage('admin');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            extraCurriculumExams={myCurriculumExams.filter(
+              (e) =>
+                e.academicYear === 'first' &&
+                e.semester === 'term1' &&
+                (e.curriculumSubjectId === `y1_t1_${activeCourse.id}` ||
+                  e.subjectName.trim().toLowerCase() === activeCourse.name.trim().toLowerCase())
+            )}
+            extraExamResults={curriculumExamResults}
+            onStartExtraExam={(exam) => openCurriculumExamPage(exam)}
+          />
+        )}
+
+        {page === 'textbooks' && (
+          <TextbooksPage
+            textbooks={myTextbooks}
+            loading={loadingTextbooks}
+            student={studentProfile}
+            isAdminUser={isAdminUser}
+            onOpenAdminTextbooks={() => {
+              setAdminInitialTab('textbooks');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
         {page === 'videos' && (
           <VideosPage
-            videos={videos}
+            videos={studentVisibleVideos}
             loading={loadingVideos}
             student={studentProfile}
+            isAdminUser={isAdminUser}
+            onOpenAdminVideos={() => {
+              setAdminInitialTab('videos');
+              setPage('admin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onPlayVideo={(vid) => setActiveVideo(vid)}
           />
         )}
@@ -1324,6 +1798,7 @@ function MainApp() {
           <StudentGradesPage
             student={studentProfile}
             results={studentResults}
+            curriculumResults={curriculumExamResults}
             onProfileUpdated={(updated) => setStudentProfile(updated)}
             onOpenCourse={openCourse}
           />
@@ -1340,7 +1815,7 @@ function MainApp() {
 
         {page === 'notifications' && (
           <NotificationsPage
-            notifications={notifications}
+            notifications={studentVisibleNotifications}
             unreadIds={visitUnreadNotifIds}
             student={studentProfile}
             isAdminUser={isAdminUser}
@@ -1359,8 +1834,10 @@ function MainApp() {
             firebaseUser={firebaseUser}
             videos={videos}
             materials={materials}
+            textbooks={textbooks}
             notifications={notifications}
             examConfigs={examConfigs}
+            curriculumExams={curriculumExams}
             chatLocked={Boolean(chatSettings?.locked)}
             chatLockedMessage={chatSettings?.lockedMessage || ''}
             initialTab={adminInitialTab}
@@ -1378,31 +1855,57 @@ function MainApp() {
       {page !== 'chat' && (
         <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-5 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
           <p>
-            أكاديمية أوسيم · المعهد العالي للعلوم الإدارية بأوسيم · تطوير: <strong className="text-slate-800 dark:text-slate-200">إسلام</strong> · الدعم الفني واتساب: <span className="font-mono-num" dir="ltr">01070445037</span>
+            {INSTITUTE_NAME} · نظم معلومات الأعمال وعلوم إداريه · تطوير:{' '}
+            <strong className="text-slate-800 dark:text-slate-200">إسلام</strong> · الدعم الفني واتساب:{' '}
+            <span className="font-mono-num" dir="ltr">01070445037</span>
           </p>
         </footer>
       )}
 
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics <= 15% Viewport Cap) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md pb-safe">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-sky-100 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md pb-safe">
         <div className="grid grid-cols-5 h-16 items-center">
           <button
             onClick={() => navigateTo('home')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'home' || page === 'course'
-                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
+              page === 'home'
+                ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <Home className="h-5 w-5" />
+            <span className="text-[11px]">الرئيسية</span>
+          </button>
+
+          <button
+            onClick={() => navigateTo('subjects')}
+            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
+              page === 'subjects' || page === 'course'
+                ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <BookOpen className="h-5 w-5" />
             <span className="text-[11px]">المواد</span>
+          </button>
+
+          <button
+            onClick={() => navigateTo('exams')}
+            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
+              page === 'exams'
+                ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <ClipboardCheck className="h-5 w-5" />
+            <span className="text-[11px]">الامتحانات</span>
           </button>
 
           <button
             onClick={() => navigateTo('videos')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'videos'
-                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
+                ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
@@ -1414,46 +1917,12 @@ function MainApp() {
             onClick={() => navigateTo('grades')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
               page === 'grades'
-                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
+                ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <Award className="h-5 w-5" />
             <span className="text-[11px]">درجاتي</span>
-          </button>
-
-          <button
-            onClick={() => navigateTo('chat')}
-            className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'chat'
-                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <div className="relative">
-              <MessageSquare className="h-5 w-5" />
-              {unreadChatCount > 0 && (
-                <>
-                  <span className="absolute -top-1.5 -right-2 h-4 w-4 rounded-full bg-emerald-500 opacity-75 animate-ping" />
-                  <span className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 font-mono-num text-[10px] font-extrabold text-white shadow-sm">
-                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
-                  </span>
-                </>
-              )}
-            </div>
-            <span className="text-[11px]">المحادثة</span>
-          </button>
-
-          <button
-            onClick={() => navigateTo('admin')}
-            className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'admin'
-                ? 'text-[#0F2A5F] dark:text-blue-400 font-bold'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Shield className="h-5 w-5" />
-            <span className="text-[11px]">الأدمن</span>
           </button>
         </div>
       </nav>
@@ -1472,19 +1941,30 @@ function MainApp() {
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 px-5 py-4">
-              <div className="min-w-0">
-                <p className="truncate text-base font-extrabold text-[#0F2A5F] dark:text-white">
-                  أكاديمية أوسيم
-                </p>
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {studentProfile.fullName} · {DEPARTMENT_LABELS[studentProfile.department]}
-                </p>
+            <div className="flex items-center justify-between gap-3 bg-[#007BFF] dark:bg-[#0264CE] px-5 py-4 text-white">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-10 w-10 rounded-full overflow-hidden bg-white/15 ring-2 ring-white/35 shrink-0">
+                  <img
+                    src="/src/assets/images/institute_books_emblem_1798238261882.jpg"
+                    alt={INSTITUTE_SHORT_NAME}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover scale-110"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate font-display text-base font-extrabold text-white">
+                    {INSTITUTE_SHORT_NAME}
+                  </p>
+                  <p className="truncate text-[11px] text-white/85 mt-0.5">
+                    {studentProfile.fullName} · {ACADEMIC_YEAR_LABELS[studentAcademicYear]} ·{' '}
+                    {SEMESTER_LABELS[studentSemester]}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 dark:text-slate-300"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/15"
                 aria-label="إغلاق القائمة"
               >
                 <X className="h-5 w-5" />
@@ -1499,35 +1979,85 @@ function MainApp() {
                 </p>
                 <button
                   onClick={() => navigateTo('home')}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'home'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <Home className="h-4 w-4 shrink-0" />
-                  <span>الرئيسية والمواد الدراسية</span>
+                  <span>الرئيسية</span>
+                </button>
+                <button
+                  onClick={() => navigateTo('subjects')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'subjects' || page === 'course'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <BookOpen className="h-4 w-4 shrink-0" />
+                    <span>المواد الدراسية</span>
+                  </span>
+                  <span className="font-mono-num text-xs opacity-75">
+                    {myTermSubjects.length}
+                  </span>
+                </button>
+                <button
+                  onClick={() => navigateTo('exams')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'exams'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <ClipboardCheck className="h-4 w-4 shrink-0" />
+                    <span>الأسئلة والامتحانات</span>
+                  </span>
+                  <span className="font-mono-num text-xs opacity-75">
+                    {myCurriculumExams.length}
+                  </span>
+                </button>
+                <button
+                  onClick={() => navigateTo('textbooks')}
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                    page === 'textbooks'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <BookMarked className="h-4 w-4 shrink-0" />
+                    <span>الكتب الدراسية (PDF)</span>
+                  </span>
+                  <span className="font-mono-num text-xs opacity-75">
+                    {myTextbooks.length}
+                  </span>
                 </button>
                 <button
                   onClick={() => navigateTo('videos')}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'videos'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <span className="flex items-center gap-3">
                     <Film className="h-4 w-4 shrink-0" />
                     <span>فيديوهات الشرح</span>
                   </span>
-                  <span className="font-mono-num text-xs opacity-75">{videos.length}</span>
+                  <span className="font-mono-num text-xs opacity-75">
+                    {studentVisibleVideos.length}
+                  </span>
                 </button>
                 <button
                   onClick={() => navigateTo('grades')}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'grades'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <Award className="h-4 w-4 shrink-0" />
@@ -1535,10 +2065,10 @@ function MainApp() {
                 </button>
                 <button
                   onClick={() => navigateTo('chat')}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'chat'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <span className="flex items-center gap-3">
@@ -1546,17 +2076,17 @@ function MainApp() {
                     <span>محادثة الطلاب المباشرة</span>
                   </span>
                   {unreadChatCount > 0 && (
-                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
+                    <span className="rounded-full bg-[#32B34A] px-2 py-0.5 font-mono-num text-[11px] font-extrabold text-white">
                       {unreadChatCount > 9 ? '9+' : unreadChatCount}
                     </span>
                   )}
                 </button>
                 <button
                   onClick={() => navigateTo('notifications')}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'notifications'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <span className="flex items-center gap-3">
@@ -1571,10 +2101,10 @@ function MainApp() {
                 </button>
                 <button
                   onClick={() => navigateTo('admin')}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-bold transition-colors ${
+                  className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'admin'
-                      ? 'bg-[#0F2A5F] text-white'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      ? 'bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80'
                   }`}
                 >
                   <Shield className="h-4 w-4 shrink-0" />
@@ -1584,14 +2114,27 @@ function MainApp() {
 
               <div className="space-y-1 border-t border-slate-100 dark:border-slate-800 pt-4">
                 <p className="px-2 pb-1 text-[11px] font-bold text-slate-400 dark:text-slate-500">
-                  الوصول السريع للمواد
+                  مواد {ACADEMIC_YEAR_LABELS[studentAcademicYear]} · {SEMESTER_LABELS[studentSemester]}
                 </p>
-                {COURSES.map((course) => {
-                  const isActiveCourse = page === 'course' && selectedSubjectId === course.id;
+                {myTermSubjects.map((subject) => {
+                  const interactiveCourse = subject.interactiveSubjectId
+                    ? COURSE_MAP[subject.interactiveSubjectId]
+                    : null;
+                  const isActiveCourse =
+                    Boolean(interactiveCourse) &&
+                    page === 'course' &&
+                    selectedSubjectId === interactiveCourse?.id;
                   return (
                     <button
-                      key={course.id}
-                      onClick={() => openCourse(course.id)}
+                      key={subject.id}
+                      onClick={() => {
+                        setDrawerOpen(false);
+                        if (interactiveCourse) {
+                          openCourse(interactiveCourse.id);
+                        } else {
+                          openCurriculumSubjectPage(subject);
+                        }
+                      }}
                       className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition-colors ${
                         isActiveCourse
                           ? 'bg-[#0F2A5F]/10 text-[#0F2A5F] dark:bg-blue-950/60 dark:text-blue-300'
@@ -1600,10 +2143,7 @@ function MainApp() {
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <BookOpen className="h-4 w-4 shrink-0 opacity-75" />
-                        <span className="truncate">{course.name}</span>
-                      </span>
-                      <span className="font-mono-num text-[10px] opacity-60 shrink-0">
-                        {course.code}
+                        <span className="truncate">{subject.name}</span>
                       </span>
                     </button>
                   );
@@ -1612,7 +2152,10 @@ function MainApp() {
             </div>
 
             {/* Drawer Footer Actions */}
-            <div className="border-t border-slate-100 dark:border-slate-800 p-4 space-y-2">
+            <div className="border-t border-slate-100 dark:border-slate-800 p-4 space-y-2.5">
+              <div className="flex justify-center">
+                <PWAInstallButton />
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1620,7 +2163,7 @@ function MainApp() {
                     setDrawerOpen(false);
                     setShowShareModal(true);
                   }}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 py-2.5 text-xs font-bold text-emerald-800 dark:text-emerald-300"
+                  className="flex items-center justify-center gap-1.5 rounded-2xl border border-sky-200 dark:border-sky-900 bg-[#EBF5FF] dark:bg-sky-950/40 py-2.5 text-xs font-bold text-[#0D3B8E] dark:text-sky-300"
                 >
                   <Share2 className="h-3.5 w-3.5" />
                   مشاركة للدفعة
@@ -1628,7 +2171,7 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => setDarkMode((d) => !d)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+                  className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200"
                 >
                   {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
                   {darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
@@ -1637,7 +2180,7 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 transition-colors"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-100 dark:bg-slate-800 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
                 تسجيل الخروج
@@ -1662,14 +2205,39 @@ function MainApp() {
         <SharePlatformModal onClose={() => setShowShareModal(false)} />
       )}
 
-      {/* Subject Picker Modal triggered from Home "ابدأ المذاكرة الآن" */}
+      {/* Subject Picker Modal triggered from Home "ابدأ المذاكرة الآن" (Strictly Student's Year, Semester & Dept) */}
       {showSubjectPicker && (
         <SubjectPickerModal
-          courses={COURSES}
-          examConfigs={examConfigs}
+          academicYear={studentAcademicYear}
+          semester={studentSemester}
+          department={studentProfile.department}
+          subjects={myTermSubjects}
+          textbooks={myTextbooks}
           studentResults={studentResults}
           onSelectCourse={openCourse}
+          onSelectCurriculumSubject={(subject) => openCurriculumSubjectPage(subject)}
           onClose={() => setShowSubjectPicker(false)}
+        />
+      )}
+
+      {/* Quick Search Modal triggered from Floating Pill Header Search Button */}
+      {showQuickSearch && (
+        <QuickSearchModal
+          academicYear={studentAcademicYear}
+          semester={studentSemester}
+          subjects={myTermSubjects}
+          textbooks={myTextbooks}
+          videos={studentVisibleVideos}
+          onSelectSubject={(subject) => {
+            if (subject.interactiveSubjectId) {
+              openCourse(subject.interactiveSubjectId);
+            } else {
+              openCurriculumSubjectPage(subject);
+            }
+          }}
+          onSelectTextbooks={() => navigateTo('textbooks')}
+          onSelectVideo={(vid) => setActiveVideo(vid)}
+          onClose={() => setShowQuickSearch(false)}
         />
       )}
 
@@ -1687,6 +2255,7 @@ function MainApp() {
 export default function App() {
   return (
     <ErrorBoundary>
+      <OfflineIndicator />
       <MainApp />
     </ErrorBoundary>
   );

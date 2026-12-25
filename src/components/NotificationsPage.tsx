@@ -427,7 +427,9 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                 : DEPARTMENT_LABELS[notif.department] || 'عام';
 
             const actionLabel =
-              notif.subjectId === 'all'
+              notif.targetPage === 'textbooks'
+                ? 'فتح الكتب الدراسية'
+                : notif.subjectId === 'all'
                 ? notif.targetPage === 'videos'
                   ? 'فتح فيديوهات الشرح'
                   : 'الذهاب للرئيسية'

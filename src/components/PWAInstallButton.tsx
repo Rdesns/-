@@ -81,7 +81,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'header' | 'banner' }> = ({
                     <Smartphone className="h-5 w-5" />
                   </div>
                   <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-snug">
-                    تثبيت أكاديمية أوسيم كتطبيق
+                    تثبيت منصة معهد اوسيم كتطبيق
                   </h3>
                 </div>
                 <button

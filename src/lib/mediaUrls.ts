@@ -42,3 +42,19 @@ export function resolveFileDownloadUrl(rawUrl: string): string {
   }
   return rawUrl.trim();
 }
+
+export function normalizeShareableUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (/^https:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^http:\/\//i.test(trimmed)) {
+    return trimmed.replace(/^http:\/\//i, 'https://');
+  }
+  if (/^[a-z0-9.-]+\.[a-z]{2,}\//i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+

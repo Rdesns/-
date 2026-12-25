@@ -15,6 +15,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import {
+  ACADEMIC_YEAR_LABELS,
+  ACADEMIC_YEARS,
+  SEMESTER_LABELS,
+  SEMESTERS,
+} from '../data/curriculum';
+import { getCurriculumSubjectContent } from '../data/curriculumContent';
+import { getSubjectsForYearTermDept } from '../lib/curriculumScope';
 import { COURSE_MAP, COURSES, DIFFICULTY_LABELS } from '../data/subjects';
 import { getExamConfigId, QUIZ_DIFFICULTIES, sanitizeExamQuestions } from '../lib/examConfig';
 import {
@@ -35,15 +43,20 @@ import {
 } from '../lib/firebase';
 import { publishPlatformNotification } from '../lib/notifications';
 import {
+  AcademicYearId,
+  CurriculumExamRecord,
   ExamConfigRecord,
   QuizDifficulty,
   QuizQuestion,
+  SemesterId,
   SubjectId,
 } from '../types';
+import { CurriculumExamManager } from './CurriculumExamManager';
 
 interface ExamManagerTabProps {
   firebaseUid: string;
   examConfigs: Record<string, ExamConfigRecord>;
+  curriculumExams?: CurriculumExamRecord[];
 }
 
 const OPTION_LETTERS = ['أ', 'ب', 'ج', 'د'];
@@ -52,7 +65,11 @@ const COUNT_PRESETS = [10, 20, 30, 50, 80, 100];
 export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
   firebaseUid,
   examConfigs,
+  curriculumExams = [],
 }) => {
+  const [selectedYear, setSelectedYear] = useState<AcademicYearId>('first');
+  const [selectedTermOverview, setSelectedTermOverview] = useState<SemesterId>('term1');
+  const [year1Mode, setYear1Mode] = useState<'interactive' | 'custom'>('interactive');
   const [selectedSubject, setSelectedSubject] = useState<SubjectId>('law');
   const [selectedDifficulty, setSelectedDifficulty] = useState<QuizDifficulty>('easy');
 
@@ -500,8 +517,169 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     questions.length
   );
 
+  const yearTermSubjects = useMemo(
+    () => getSubjectsForYearTermDept(selectedYear, selectedTermOverview, 'all'),
+    [selectedYear, selectedTermOverview]
+  );
+
+  const builtInQuestionsInTerm = useMemo(() => {
+    if (selectedYear === 'first' && selectedTermOverview === 'term1') {
+      return totalPlatformBank;
+    }
+    return yearTermSubjects.reduce(
+      (sum, s) => sum + (getCurriculumSubjectContent(s.id)?.questionBank?.length || 0),
+      0
+    );
+  }, [selectedYear, selectedTermOverview, yearTermSubjects, totalPlatformBank]);
+
   return (
     <div className="space-y-6 min-w-0">
+      {/* 4 Academic Years × 2 Semesters Question Bank Hub */}
+      <div className="rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 sm:p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-[#0F1E36] dark:text-white">
+              بنك الأسئلة والامتحانات لكل فرقة دراسية (مقسمة على الترمين)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              اختر الفرقة الدراسية والترم للتحكم في بنك الأسئلة، عدد المواد، والامتحانات المخصصة لطلابها فقط.
+            </p>
+          </div>
+          <span className="rounded-full bg-[#EBF5FF] dark:bg-blue-950/60 px-3.5 py-1.5 text-xs font-extrabold font-mono-num text-[#007BFF] dark:text-blue-300">
+            {curriculumExams.length} امتحان مخصص
+          </span>
+        </div>
+
+        {/* Year Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {ACADEMIC_YEARS.map((yr) => {
+            const yrCount = curriculumExams.filter((e) => e.academicYear === yr).length;
+            const t1Count = curriculumExams.filter((e) => e.academicYear === yr && e.semester === 'term1').length;
+            const t2Count = curriculumExams.filter((e) => e.academicYear === yr && e.semester === 'term2').length;
+            const isSelected = selectedYear === yr;
+            return (
+              <button
+                key={yr}
+                type="button"
+                onClick={() => {
+                  setSelectedYear(yr);
+                  if (yr === 'first' && selectedTermOverview === 'term2') {
+                    setYear1Mode('custom');
+                  }
+                }}
+                className={`rounded-2xl border px-3 py-3 text-center transition-all ${
+                  isSelected
+                    ? 'border-[#007BFF] bg-[#007BFF] text-white shadow-md'
+                    : 'border-slate-200 dark:border-slate-700 bg-[#F4F9FF] dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:border-[#007BFF]/40'
+                }`}
+              >
+                <p className="text-xs sm:text-sm font-black">{ACADEMIC_YEAR_LABELS[yr]}</p>
+                <p
+                  className={`text-[10px] mt-1 font-mono-num font-bold ${
+                    isSelected ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  ت1: {t1Count} · ت2: {t2Count} ({yrCount} امتحان)
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Term Switcher & Quick Built-in Bank Stats */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="inline-flex items-center gap-1 rounded-2xl bg-[#EBF5FF] dark:bg-slate-800 p-1">
+            {SEMESTERS.map((sem) => (
+              <button
+                key={sem}
+                type="button"
+                onClick={() => {
+                  setSelectedTermOverview(sem);
+                  if (selectedYear === 'first') {
+                    setYear1Mode(sem === 'term1' ? 'interactive' : 'custom');
+                  }
+                }}
+                className={`rounded-xl px-4 py-2 text-xs font-extrabold transition-all ${
+                  selectedTermOverview === sem
+                    ? 'bg-[#0D3B8E] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {SEMESTER_LABELS[sem]}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 px-3 py-1.5 text-emerald-700 dark:text-emerald-300 font-mono-num">
+              {yearTermSubjects.length} مادة دراسية
+            </span>
+            <span className="rounded-full bg-[#C8ECFF] dark:bg-sky-950/70 px-3 py-1.5 text-[#0D3B8E] dark:text-sky-200 font-mono-num">
+              {builtInQuestionsInTerm.toLocaleString('en-US')} سؤال جاهز بالبنك
+            </span>
+          </div>
+        </div>
+
+        {/* Built-in Subjects Question Bank Strip (for quick visibility) */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {yearTermSubjects.map((s) => {
+            const count =
+              selectedYear === 'first' && selectedTermOverview === 'term1' && s.interactiveSubjectId
+                ? getSubjectTotalPoolCount(s.interactiveSubjectId)
+                : getCurriculumSubjectContent(s.id)?.questionBank?.length || 0;
+            return (
+              <div
+                key={s.id}
+                className="shrink-0 rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-[#F8FBFF] dark:bg-slate-800/60 px-3 py-2 text-xs flex items-center gap-2"
+              >
+                <span className="font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                  {s.name}
+                </span>
+                <span className="rounded-full bg-[#007BFF]/10 px-2 py-0.5 text-[10px] font-mono-num font-extrabold text-[#007BFF] dark:text-blue-300">
+                  {count} س
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {selectedYear === 'first' && selectedTermOverview === 'term1' && (
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setYear1Mode('interactive')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                year1Mode === 'interactive'
+                  ? 'bg-[#32B34A] text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              إدارة بنك الـ 1000 سؤال (5 مواد · ترم أول)
+            </button>
+            <button
+              type="button"
+              onClick={() => setYear1Mode('custom')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                year1Mode === 'custom'
+                  ? 'bg-[#32B34A] text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              امتحانات مخصصة إضافية (الفرقة الأولى)
+            </button>
+          </div>
+        )}
+      </div>
+
+      {selectedYear !== 'first' || year1Mode === 'custom' ? (
+        <CurriculumExamManager
+          firebaseUid={firebaseUid}
+          academicYear={selectedYear}
+          defaultSemester={selectedTermOverview}
+          exams={curriculumExams}
+        />
+      ) : (
+        <>
       {/* Global Question Bank Refresh Card (1,000 Unique Questions) */}
       <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/70 bg-gradient-to-l from-indigo-50 via-white to-blue-50 dark:from-indigo-950/35 dark:via-[#0F172A] dark:to-blue-950/25 p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1276,6 +1454,8 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
           })}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

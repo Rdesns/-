@@ -170,7 +170,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
         <div className="space-y-1.5 min-w-0">
           <div className="flex items-center gap-2 text-xs font-bold text-[#0F2A5F] dark:text-blue-400">
             <Headphones className="h-4 w-4 shrink-0" />
-            <span>الدعم المباشر للطلاب · أكاديمية أوسيم</span>
+            <span>الدعم المباشر للطلاب · المعهد العالي للعلوم الاداريه باوسيم</span>
           </div>
           <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white text-balance">
             تواصل مع الدعم

@@ -61,23 +61,23 @@ interface ChannelMeta {
 const CHANNELS: ChannelMeta[] = [
   {
     id: 'general',
-    label: 'جروب الدفعة العام',
-    shortLabel: 'جروب الدفعة',
-    description: 'شات تفاعلي مفتوح لجميع طلاب الفرقة الأولى — نظم وعلوم إدارية',
+    label: 'جروب المعهد العام',
+    shortLabel: 'الجروب العام',
+    description: 'شات تفاعلي مفتوح لجميع طلاب المعهد العالي للعلوم الاداريه باوسيم',
     group: 'batch',
   },
   {
     id: 'mis',
-    label: 'شعبة نظم معلومات',
-    shortLabel: 'نظم معلومات',
-    description: 'مساعدة وتبادل ملخصات واستفسارات طلاب شعبة نظم معلومات',
+    label: 'شعبة نظم معلومات الأعمال',
+    shortLabel: 'نظم أعمال',
+    description: 'مساعدة وتبادل ملخصات واستفسارات طلاب شعبة نظم معلومات الأعمال (BIS)',
     group: 'batch',
   },
   {
     id: 'admin',
-    label: 'شعبة علوم إدارية',
-    shortLabel: 'علوم إدارية',
-    description: 'مساعدة ومذاكرة جماعية لطلاب شعبة العلوم الإدارية',
+    label: 'شعبة علوم إداريه',
+    shortLabel: 'علوم إداريه',
+    description: 'مساعدة ومذاكرة جماعية لطلاب شعبة العلوم الإداريه',
     group: 'batch',
   },
   ...COURSES.map((c) => ({
@@ -173,8 +173,19 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const localSyncedReadRef = useRef<Record<string, number>>({});
 
+  const isFirstYear = (student.academicYear || 'first') === 'first';
+  const visibleChannels = isAdminUser
+    ? CHANNELS
+    : CHANNELS.filter((ch) => {
+        if (ch.id === 'general') return true;
+        if (ch.id === 'mis' || ch.id === 'admin') {
+          return ch.id === student.department;
+        }
+        return isFirstYear;
+      });
+
   const currentChannel =
-    CHANNELS.find((ch) => ch.id === activeChannel) || CHANNELS[0];
+    visibleChannels.find((ch) => ch.id === activeChannel) || visibleChannels[0];
 
   useEffect(() => {
     setLoading(true);
@@ -529,7 +540,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
 
           {/* Mobile Single-Row Compact Channel Strip */}
           <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {CHANNELS.map((ch) => {
+            {visibleChannels.map((ch) => {
               const isActive = activeChannel === ch.id;
               return (
                 <button
@@ -552,10 +563,10 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
           <div className="hidden lg:block space-y-1.5">
             <p className="px-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5" />
-              جروبات الدفعة
+              جروبات المعهد وشعبتك
             </p>
             <div className="flex flex-col gap-1.5">
-              {CHANNELS.filter((c) => c.group === 'batch').map((ch) => {
+              {visibleChannels.filter((c) => c.group === 'batch').map((ch) => {
                 const isActive = activeChannel === ch.id;
                 return (
                   <button
@@ -576,31 +587,33 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
           </div>
 
           {/* Desktop Subject Rooms */}
-          <div className="hidden lg:block space-y-1.5 border-t border-slate-100 dark:border-slate-800 pt-3">
-            <p className="px-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5" />
-              جروبات المواد (5 مواد)
-            </p>
-            <div className="flex flex-col gap-1.5">
-              {CHANNELS.filter((c) => c.group === 'subject').map((ch) => {
-                const isActive = activeChannel === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => setActiveChannel(ch.id)}
-                    className={`flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition-colors w-full ${
-                      isActive
-                        ? 'bg-[#00a884] text-white shadow-sm'
-                        : 'bg-slate-50 dark:bg-[#202c33] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2a3942]'
-                    }`}
-                  >
-                    <span className="truncate">{ch.label}</span>
-                  </button>
-                );
-              })}
+          {visibleChannels.some((c) => c.group === 'subject') && (
+            <div className="hidden lg:block space-y-1.5 border-t border-slate-100 dark:border-slate-800 pt-3">
+              <p className="px-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+                <BookOpen className="h-3.5 w-3.5" />
+                جروبات المواد
+              </p>
+              <div className="flex flex-col gap-1.5">
+                {visibleChannels.filter((c) => c.group === 'subject').map((ch) => {
+                  const isActive = activeChannel === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setActiveChannel(ch.id)}
+                      className={`flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition-colors w-full ${
+                        isActive
+                          ? 'bg-[#00a884] text-white shadow-sm'
+                          : 'bg-slate-50 dark:bg-[#202c33] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2a3942]'
+                      }`}
+                    >
+                      <span className="truncate">{ch.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </aside>
 
         {/* WhatsApp-Style Chat Window */}

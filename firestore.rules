@@ -52,7 +52,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'uid', 'fullName', 'email', 'phone', 'studentCode',
-        'department', 'academicYear', 'createdAt', 'updatedAt'
+        'department', 'academicYear', 'semester', 'createdAt', 'updatedAt'
       ])
       && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
       && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
@@ -60,7 +60,8 @@ service cloud.firestore {
       && data.phone is string && data.phone.size() <= 30
       && data.studentCode is string && data.studentCode.size() <= 40
       && data.department in ['mis', 'admin']
-      && data.academicYear == 'first'
+      && data.academicYear in ['first', 'second', 'third', 'fourth']
+      && (!('semester' in data) || data.semester in ['term1', 'term2'])
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -101,6 +102,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'title', 'description', 'subjectId', 'department',
+        'academicYear', 'semester', 'curriculumSubjectId', 'subjectName',
         'serverType', 'videoUrl', 'duration', 'instructor',
         'lectureOrder', 'createdByUid', 'createdAt', 'updatedAt'
       ])
@@ -108,6 +110,10 @@ service cloud.firestore {
       && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
       && data.description is string && data.description.size() <= 1000
       && data.subjectId in ['law', 'economics', 'accounting', 'management', 'english1']
+      && (!('academicYear' in data) || data.academicYear in ['first', 'second', 'third', 'fourth'])
+      && (!('semester' in data) || data.semester in ['term1', 'term2'])
+      && (!('curriculumSubjectId' in data) || (data.curriculumSubjectId is string && data.curriculumSubjectId.size() <= 80))
+      && (!('subjectName' in data) || (data.subjectName is string && data.subjectName.size() <= 120))
       && data.department in ['all', 'mis', 'admin']
       && data.serverType in ['youtube', 'gdrive', 'vimeo', 'mp4', 'embed']
       && data.videoUrl is string && data.videoUrl.size() >= 8 && data.videoUrl.size() <= 500 && data.videoUrl.matches('^https://.*')
@@ -128,6 +134,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'title', 'description', 'subjectId', 'department',
+        'academicYear', 'semester', 'curriculumSubjectId', 'subjectName',
         'materialType', 'fileUrl', 'itemOrder', 'createdByUid',
         'createdAt', 'updatedAt'
       ])
@@ -135,6 +142,10 @@ service cloud.firestore {
       && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
       && data.description is string && data.description.size() <= 1000
       && data.subjectId in ['law', 'economics', 'accounting', 'management', 'english1']
+      && (!('academicYear' in data) || data.academicYear in ['first', 'second', 'third', 'fourth'])
+      && (!('semester' in data) || data.semester in ['term1', 'term2'])
+      && (!('curriculumSubjectId' in data) || (data.curriculumSubjectId is string && data.curriculumSubjectId.size() <= 80))
+      && (!('subjectName' in data) || (data.subjectName is string && data.subjectName.size() <= 120))
       && data.department in ['all', 'mis', 'admin']
       && data.materialType in ['image', 'pdf']
       && data.fileUrl is string && data.fileUrl.size() >= 8 && data.fileUrl.size() <= 500 && data.fileUrl.matches('^https://.*')
@@ -331,6 +342,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'type', 'title', 'body', 'subjectId',
+        'academicYear', 'semester',
         'department', 'targetPage', 'createdByUid', 'createdAt'
       ])
       && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
@@ -338,9 +350,107 @@ service cloud.firestore {
       && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
       && data.body is string && data.body.size() <= 500
       && data.subjectId in ['all', 'law', 'economics', 'accounting', 'management', 'english1']
+      && (!('academicYear' in data) || data.academicYear in ['first', 'second', 'third', 'fourth'])
+      && (!('semester' in data) || data.semester in ['term1', 'term2'])
       && data.department in ['all', 'mis', 'admin']
-      && data.targetPage in ['home', 'course', 'videos']
+      && data.targetPage in ['home', 'course', 'videos', 'textbooks']
       && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: Textbook
+    function isValidTextbook(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'subjectName', 'description',
+        'academicYear', 'semester', 'department',
+        'author', 'editionYear', 'fileUrl', 'coverUrl',
+        'itemOrder', 'createdByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'title', 'subjectName', 'description',
+        'academicYear', 'semester', 'department',
+        'author', 'editionYear', 'fileUrl', 'coverUrl',
+        'itemOrder', 'createdByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+      && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 120
+      && data.description is string && data.description.size() <= 1000
+      && data.academicYear in ['first', 'second', 'third', 'fourth']
+      && data.semester in ['term1', 'term2']
+      && data.department in ['all', 'mis', 'admin']
+      && data.author is string && data.author.size() <= 120
+      && data.editionYear is string && data.editionYear.size() <= 20
+      && data.fileUrl is string && data.fileUrl.size() >= 8 && data.fileUrl.size() <= 500 && data.fileUrl.matches('^https://.*')
+      && data.coverUrl is string && data.coverUrl.size() <= 500 && (data.coverUrl == '' || data.coverUrl.matches('^https://.*'))
+      && data.itemOrder is int && data.itemOrder >= 1 && data.itemOrder <= 200
+      && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CurriculumExam
+    function isValidCurriculumExam(data) {
+      return data.keys().hasAll([
+        'id', 'academicYear', 'semester', 'department',
+        'curriculumSubjectId', 'subjectName', 'title', 'instructions',
+        'timeLimitMinutes', 'active', 'questionCount', 'questions',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'academicYear', 'semester', 'department',
+        'curriculumSubjectId', 'subjectName', 'title', 'instructions',
+        'timeLimitMinutes', 'active', 'questionCount', 'questions',
+        'createdByUid', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.academicYear in ['first', 'second', 'third', 'fourth']
+      && data.semester in ['term1', 'term2']
+      && data.department in ['all', 'mis', 'admin']
+      && data.curriculumSubjectId is string && data.curriculumSubjectId.size() >= 1 && data.curriculumSubjectId.size() <= 80
+      && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 120
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 150
+      && data.instructions is string && data.instructions.size() <= 500
+      && data.timeLimitMinutes is int && data.timeLimitMinutes >= 1 && data.timeLimitMinutes <= 240
+      && data.active is bool
+      && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 100
+      && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 100
+      && data.questions[0] is map
+      && data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 && data.createdByUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CurriculumExamResult
+    function isValidCurriculumExamResult(data) {
+      return data.keys().hasAll([
+        'id', 'examId', 'studentUid', 'studentName',
+        'academicYear', 'semester', 'department',
+        'subjectName', 'examTitle',
+        'score', 'correctAnswers', 'totalQuestions', 'percentage',
+        'durationSeconds', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'examId', 'studentUid', 'studentName',
+        'academicYear', 'semester', 'department',
+        'subjectName', 'examTitle',
+        'score', 'correctAnswers', 'totalQuestions', 'percentage',
+        'durationSeconds', 'createdAt'
+      ])
+      && data.id is string && data.id.size() > 0 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.examId is string && data.examId.size() > 0 && data.examId.size() <= 128 && data.examId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.studentUid is string && data.studentUid.size() > 0 && data.studentUid.size() <= 128 && data.studentUid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100
+      && data.academicYear in ['first', 'second', 'third', 'fourth']
+      && data.semester in ['term1', 'term2']
+      && data.department in ['mis', 'admin']
+      && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 120
+      && data.examTitle is string && data.examTitle.size() >= 2 && data.examTitle.size() <= 150
+      && data.score is int && data.score >= 0 && data.score <= 100
+      && data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= 100
+      && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100
+      && data.percentage is int && data.percentage >= 0 && data.percentage <= 100
+      && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
       && data.createdAt is timestamp;
     }
 
@@ -358,7 +468,7 @@ service cloud.firestore {
 
     match /students/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() && resource.data.academicYear == 'first';
+      allow list: if isAdmin() && resource.data.academicYear in ['first', 'second', 'third', 'fourth'];
       allow create: if isSignedIn()
         && isValidId(uid)
         && isOwner(uid)
@@ -374,7 +484,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'studentCode', 'department', 'updatedAt']))
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'studentCode', 'department', 'academicYear', 'semester', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(uid);
     }
@@ -421,6 +531,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'subjectId', 'department',
+          'academicYear', 'semester', 'curriculumSubjectId', 'subjectName',
           'serverType', 'videoUrl', 'duration', 'instructor',
           'lectureOrder', 'updatedAt'
         ]);
@@ -446,6 +557,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'subjectId', 'department',
+          'academicYear', 'semester', 'curriculumSubjectId', 'subjectName',
           'materialType', 'fileUrl', 'itemOrder', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(materialId);
@@ -724,6 +836,74 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['mistakes', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(bankId) && (isAdmin() || resource.data.studentUid == request.auth.uid);
+    }
+
+    match /textbooks/{bookId} {
+      allow get: if isSignedIn() && isValidId(bookId);
+      allow list: if isSignedIn() && resource.data.department in ['all', 'mis', 'admin'];
+      allow create: if isAdmin()
+        && isValidId(bookId)
+        && isValidTextbook(incoming())
+        && incoming().id == bookId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(bookId)
+        && isValidTextbook(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subjectName', 'description', 'academicYear',
+          'semester', 'department', 'author', 'editionYear',
+          'fileUrl', 'coverUrl', 'itemOrder', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(bookId);
+    }
+
+    match /curriculumExams/{examId} {
+      allow get: if isSignedIn() && isValidId(examId);
+      allow list: if isSignedIn() && resource.data.department in ['all', 'mis', 'admin'];
+      allow create: if isAdmin()
+        && isValidId(examId)
+        && isValidCurriculumExam(incoming())
+        && incoming().id == examId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(examId)
+        && isValidCurriculumExam(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'academicYear', 'semester', 'department', 'curriculumSubjectId',
+          'subjectName', 'title', 'instructions', 'timeLimitMinutes',
+          'active', 'questionCount', 'questions', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(examId);
+    }
+
+    match /curriculumExamResults/{resultId} {
+      allow get: if isSignedIn() && isValidId(resultId) && (
+        isAdmin() || resource.data.studentUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.studentUid == request.auth.uid
+      );
+      allow create: if isSignedIn()
+        && isValidId(resultId)
+        && isValidCurriculumExamResult(incoming())
+        && incoming().id == resultId
+        && incoming().studentUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || exists(/databases/$(database)/documents/students/$(request.auth.uid)));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(resultId);
     }
   }
 }

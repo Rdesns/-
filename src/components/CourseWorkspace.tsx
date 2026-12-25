@@ -40,6 +40,8 @@ import {
   QuizDraft,
 } from '../lib/quizDrafts';
 import {
+  CurriculumExamRecord,
+  CurriculumExamResultRecord,
   MistakeQuestionRecord,
   QuizDifficulty,
   QuizResultRecord,
@@ -69,6 +71,9 @@ interface CourseWorkspaceProps {
   onResultSaved: (result: QuizResultRecord) => void;
   onPlayVideo: (video: VideoLecture) => void;
   onOpenAdminMaterials?: (subjectId: SubjectId) => void;
+  extraCurriculumExams?: CurriculumExamRecord[];
+  extraExamResults?: CurriculumExamResultRecord[];
+  onStartExtraExam?: (exam: CurriculumExamRecord) => void;
 }
 
 export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
@@ -86,6 +91,9 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
   onResultSaved,
   onPlayVideo,
   onOpenAdminMaterials,
+  extraCurriculumExams = [],
+  extraExamResults = [],
+  onStartExtraExam,
 }) => {
   const [activeTab, setActiveTab] = useState<'lessons' | 'summaries' | 'quizzes'>(() =>
     initialQuizDifficulty ? 'quizzes' : 'lessons'
@@ -670,6 +678,52 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
       {/* Tab 3: Graded Quizzes, Final Exam & True/False Quizzes */}
       {activeTab === 'quizzes' && (
         <div className="space-y-8">
+          {/* Admin-Added Additional Exams for this Subject */}
+          {extraCurriculumExams.length > 0 && onStartExtraExam && (
+            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/50 dark:bg-indigo-950/20 p-5 sm:p-6 space-y-4">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck className="h-5 w-5 text-indigo-700 dark:text-indigo-400" />
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                  امتحانات إضافية مخصصة من الإدارة ({extraCurriculumExams.length})
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {extraCurriculumExams.map((exam) => {
+                  const attempts = extraExamResults.filter((r) => r.examId === exam.id);
+                  const bestPct =
+                    attempts.length > 0
+                      ? Math.max(...attempts.map((a) => a.percentage))
+                      : null;
+                  return (
+                    <div
+                      key={exam.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                          {exam.title}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                          {exam.questionCount || exam.questions?.length || 0} سؤالاً ·{' '}
+                          {exam.timeLimitMinutes} دقيقة
+                          {bestPct !== null ? ` · أعلى درجة ${bestPct}%` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onStartExtraExam(exam)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 shrink-0"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        ابدأ
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Cumulative Mistakes Bank & Exam Card */}
           <div
             className={`rounded-2xl border p-5 sm:p-6 shadow-sm transition-colors ${
@@ -823,6 +877,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                                 id: best.id,
                                 studentName: student.fullName.trim() || best.studentName || 'طالب',
                                 department: student.department,
+                                academicYear: student.academicYear || 'first',
                                 courseName: course.name,
                                 quizTitle: best.quizTitle || qBank.title,
                                 difficulty: diff,
@@ -961,6 +1016,7 @@ export const CourseWorkspace: React.FC<CourseWorkspaceProps> = ({
                                 id: best.id,
                                 studentName: student.fullName.trim() || best.studentName || 'طالب',
                                 department: student.department,
+                                academicYear: student.academicYear || 'first',
                                 courseName: course.name,
                                 quizTitle: best.quizTitle || qBank.title,
                                 difficulty: diff,

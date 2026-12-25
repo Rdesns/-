@@ -10,12 +10,28 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { formatArabicDateTime } from '../lib/formatters';
-import { DepartmentId, QuizResultRecord, StudentProfile, SubjectId } from '../types';
+import {
+  ACADEMIC_YEAR_LABELS,
+  ACADEMIC_YEARS,
+  DEPARTMENT_DISPLAY_LABELS,
+  SEMESTER_LABELS,
+  SEMESTERS,
+} from '../data/curriculum';
+import {
+  AcademicYearId,
+  CurriculumExamResultRecord,
+  DepartmentId,
+  QuizResultRecord,
+  SemesterId,
+  StudentProfile,
+  SubjectId,
+} from '../types';
 import { CertificateData, CertificateModal } from './CertificateCard';
 
 interface StudentGradesPageProps {
   student: StudentProfile;
   results: QuizResultRecord[];
+  curriculumResults?: CurriculumExamResultRecord[];
   onProfileUpdated: (updated: StudentProfile) => void;
   onOpenCourse: (subjectId: SubjectId) => void;
 }
@@ -23,6 +39,7 @@ interface StudentGradesPageProps {
 export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
   student,
   results,
+  curriculumResults = [],
   onProfileUpdated,
   onOpenCourse,
 }) => {
@@ -31,6 +48,8 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
   const [phone, setPhone] = useState(student.phone);
   const [studentCode, setStudentCode] = useState(student.studentCode);
   const [department, setDepartment] = useState<DepartmentId>(student.department);
+  const [academicYear, setAcademicYear] = useState<AcademicYearId>(student.academicYear || 'first');
+  const [semester, setSemester] = useState<SemesterId>(student.semester || 'term1');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -41,11 +60,18 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
     setPhone(student.phone);
     setStudentCode(student.studentCode);
     setDepartment(student.department);
+    setAcademicYear(student.academicYear || 'first');
+    setSemester(student.semester || 'term1');
   }, [student]);
 
+  const combinedTotal = results.length + curriculumResults.length;
   const avgPercent =
-    results.length > 0
-      ? Math.round(results.reduce((acc, r) => acc + r.percentage, 0) / results.length)
+    combinedTotal > 0
+      ? Math.round(
+          (results.reduce((acc, r) => acc + r.percentage, 0) +
+            curriculumResults.reduce((acc, r) => acc + r.percentage, 0)) /
+            combinedTotal
+        )
       : 0;
 
   const finalExamsTaken = results.filter((r) => r.difficulty === 'final').length;
@@ -58,6 +84,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
       id: r.id,
       studentName: student.fullName.trim() || r.studentName || 'طالب',
       department: student.department,
+      academicYear: student.academicYear || 'first',
       courseName: COURSE_MAP[r.subjectId]?.name || r.subjectId,
       quizTitle: r.quizTitle || DIFFICULTY_LABELS[r.difficulty],
       difficulty: r.difficulty,
@@ -91,6 +118,8 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
         phone: cleanPhone,
         studentCode: cleanCode,
         department,
+        academicYear,
+        semester,
         updatedAt: serverTimestamp(),
       });
       onProfileUpdated({
@@ -99,9 +128,13 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
         phone: cleanPhone,
         studentCode: cleanCode,
         department,
+        academicYear,
+        semester,
       });
       setEditing(false);
-      setSaveMessage('تم تحديث بيانات حسابك بنجاح.');
+      setSaveMessage(
+        `تم تحديث بياناتك! تظهر لك الآن مواد وكتب وامتحانات ${ACADEMIC_YEAR_LABELS[academicYear]} — ${SEMESTER_LABELS[semester]} فقط.`
+      );
     } catch (err) {
       logFirestoreError(err, OperationType.UPDATE, path);
       setSaveError(
@@ -120,7 +153,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4 min-w-0">
             <div className="min-w-0">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                الملف الأكاديمي · الفرقة الأولى
+                الملف الأكاديمي · {ACADEMIC_YEAR_LABELS[student.academicYear || 'first']} · {SEMESTER_LABELS[student.semester || 'term1']}
               </p>
               <h1 className="mt-1 truncate text-lg sm:text-xl md:text-2xl font-extrabold text-slate-900 dark:text-white">
                 {student.fullName}
@@ -181,18 +214,53 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    الشعبة
+                    السنة الدراسية (الفرقة)
+                  </label>
+                  <select
+                    value={academicYear}
+                    onChange={(e) => setAcademicYear(e.target.value as AcademicYearId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
+                  >
+                    {ACADEMIC_YEARS.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {ACADEMIC_YEAR_LABELS[yr]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    الشعبة / التخصص
                   </label>
                   <select
                     value={department}
                     onChange={(e) => setDepartment(e.target.value as DepartmentId)}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white"
                   >
-                    <option value="mis">شعبة نظم معلومات إدارية</option>
-                    <option value="admin">شعبة علوم إدارية</option>
+                    <option value="mis">{DEPARTMENT_DISPLAY_LABELS.mis}</option>
+                    <option value="admin">{DEPARTMENT_DISPLAY_LABELS.admin}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    الفصل الدراسي (الترم)
+                  </label>
+                  <select
+                    value={semester}
+                    onChange={(e) => setSemester(e.target.value as SemesterId)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white"
+                  >
+                    {SEMESTERS.map((sem) => (
+                      <option key={sem} value={sem}>
+                        {SEMESTER_LABELS[sem]}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                عند حفظ اختيارك للترم، يتم تحديث المنصة بالكامل لتعرض مواد وكتب وامتحانات {SEMESTER_LABELS[semester]} فقط.
+              </p>
               <button
                 type="submit"
                 disabled={saving}
@@ -203,7 +271,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
               </button>
             </form>
           ) : (
-            <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div>
                 <p className="text-slate-500 dark:text-slate-400">رقم الهاتف</p>
                 <p className="mt-1 font-mono-num font-bold text-slate-900 dark:text-white" dir="ltr">
@@ -217,9 +285,15 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
                 </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">الشعبة</p>
+                <p className="text-slate-500 dark:text-slate-400">الفرقة والترم</p>
                 <p className="mt-1 font-bold text-slate-900 dark:text-white">
-                  {student.department === 'mis' ? 'نظم معلومات إدارية' : 'علوم إدارية'}
+                  {ACADEMIC_YEAR_LABELS[student.academicYear || 'first']} · {SEMESTER_LABELS[student.semester || 'term1']}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">الشعبة / التخصص</p>
+                <p className="mt-1 font-bold text-slate-900 dark:text-white">
+                  {student.department === 'mis' ? 'نظم معلومات الأعمال' : 'علوم إداريه'}
                 </p>
               </div>
             </div>
@@ -254,7 +328,7 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
             <Award className="h-5 w-5 text-[#0F2A5F] dark:text-blue-400" />
             <div>
               <p className="font-mono-num text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white">
-                {results.length}
+                {combinedTotal}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">اختبارات مكتملة</p>
             </div>
@@ -420,6 +494,67 @@ export const StudentGradesPage: React.FC<StudentGradesPageProps> = ({
           </div>
         )}
       </div>
+
+      {/* Multi-Year Curriculum Exam Results */}
+      {curriculumResults.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4">
+            سجل درجات امتحانات المنهج ({curriculumResults.length})
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  <th className="py-3 px-3 font-semibold">المادة</th>
+                  <th className="py-3 px-3 font-semibold">الامتحان</th>
+                  <th className="py-3 px-3 font-semibold">الترم</th>
+                  <th className="py-3 px-3 font-semibold">الدرجة</th>
+                  <th className="py-3 px-3 font-semibold">النسبة</th>
+                  <th className="py-3 px-3 font-semibold">وقت التسليم</th>
+                  <th className="py-3 px-3 font-semibold">الزمن</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {curriculumResults.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3.5 px-3 font-bold text-slate-900 dark:text-white">
+                      {r.subjectName}
+                    </td>
+                    <td className="py-3.5 px-3 text-xs text-slate-700 dark:text-slate-200">
+                      {r.examTitle}
+                    </td>
+                    <td className="py-3.5 px-3 text-xs text-slate-500 dark:text-slate-400">
+                      {SEMESTER_LABELS[r.semester]}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num font-bold text-slate-900 dark:text-white">
+                      {r.correctAnswers} / {r.totalQuestions}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num font-bold">
+                      <span
+                        className={
+                          r.percentage >= 75
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : r.percentage >= 50
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }
+                      >
+                        {r.percentage}%
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {formatArabicDateTime(r.createdAt)}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono-num text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {Math.floor(r.durationSeconds / 60)} د {r.durationSeconds % 60} ث
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {selectedCertificate && (
         <CertificateModal

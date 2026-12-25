@@ -38,12 +38,17 @@
         "department": {
           "type": "string",
           "enum": ["mis", "admin"],
-          "description": "mis = نظم معلومات إدارية, admin = علوم إدارية"
+          "description": "mis = نظم معلومات الأعمال (BIS), admin = علوم إدارية"
         },
         "academicYear": {
           "type": "string",
-          "enum": ["first"],
-          "description": "Academic year fixed to first year"
+          "enum": ["first", "second", "third", "fourth"],
+          "description": "Academic year (first, second, third, fourth)"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"],
+          "description": "Active academic semester (term1 or term2)"
         },
         "createdAt": {
           "type": "string",
@@ -167,6 +172,22 @@
           "type": "string",
           "enum": ["law", "economics", "accounting", "management", "english1"]
         },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
+        "curriculumSubjectId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subjectName": {
+          "type": "string",
+          "maxLength": 120
+        },
         "department": {
           "type": "string",
           "enum": ["all", "mis", "admin"]
@@ -246,6 +267,22 @@
         "subjectId": {
           "type": "string",
           "enum": ["law", "economics", "accounting", "management", "english1"]
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
+        "curriculumSubjectId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subjectName": {
+          "type": "string",
+          "maxLength": 120
         },
         "department": {
           "type": "string",
@@ -813,13 +850,21 @@
           "type": "string",
           "enum": ["all", "law", "economics", "accounting", "management", "english1"]
         },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
         "department": {
           "type": "string",
           "enum": ["all", "mis", "admin"]
         },
         "targetPage": {
           "type": "string",
-          "enum": ["home", "course", "videos"]
+          "enum": ["home", "course", "videos", "textbooks"]
         },
         "createdByUid": {
           "type": "string",
@@ -908,6 +953,275 @@
         }
       },
       "required": ["id", "studentUid", "subjectId", "mistakes", "updatedAt"]
+    },
+    "Textbook": {
+      "title": "Textbook",
+      "description": "Official academic textbook PDF linked or uploaded by admin, organized by academic year, semester, and department.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "subjectName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["all", "mis", "admin"]
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "editionYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "fileUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "itemOrder": {
+          "type": "integer"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "subjectName",
+        "description",
+        "academicYear",
+        "semester",
+        "department",
+        "author",
+        "editionYear",
+        "fileUrl",
+        "coverUrl",
+        "itemOrder",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CurriculumExam": {
+      "title": "CurriculumExam",
+      "description": "Admin-managed exam per academic year (1-4), semester (term1/term2), department, and subject.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["all", "mis", "admin"]
+        },
+        "curriculumSubjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subjectName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "timeLimitMinutes": {
+          "type": "integer",
+          "description": "Duration between 1 and 240 minutes."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "questionCount": {
+          "type": "integer",
+          "description": "Number of questions between 1 and 100."
+        },
+        "questions": {
+          "type": "array",
+          "description": "Bounded array of 1 to 100 exam question objects."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "academicYear",
+        "semester",
+        "department",
+        "curriculumSubjectId",
+        "subjectName",
+        "title",
+        "instructions",
+        "timeLimitMinutes",
+        "active",
+        "questionCount",
+        "questions",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CurriculumExamResult": {
+      "title": "CurriculumExamResult",
+      "description": "Completed attempt score for a curriculum exam submitted by a student.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["first", "second", "third", "fourth"]
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["term1", "term2"]
+        },
+        "department": {
+          "type": "string",
+          "enum": ["mis", "admin"]
+        },
+        "subjectName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 150
+        },
+        "score": {
+          "type": "integer"
+        },
+        "correctAnswers": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "percentage": {
+          "type": "integer"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "examId",
+        "studentUid",
+        "studentName",
+        "academicYear",
+        "semester",
+        "department",
+        "subjectName",
+        "examTitle",
+        "score",
+        "correctAnswers",
+        "totalQuestions",
+        "percentage",
+        "durationSeconds",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -926,6 +1240,10 @@
     "/studyMaterials/{materialId}": {
       "schema": { "$ref": "#/entities/StudyMaterial" },
       "description": "Admin-managed subject summary images and PDF documents."
+    },
+    "/textbooks/{bookId}": {
+      "schema": { "$ref": "#/entities/Textbook" },
+      "description": "Admin-managed academic textbooks organized by academic year, semester, and department."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
@@ -973,11 +1291,19 @@
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/PlatformNotification" },
-      "description": "Platform notifications feed for newly published lessons, materials, exams, and announcements."
+      "description": "Platform notifications feed for newly published lessons, materials, exams, textbooks, and announcements."
     },
     "/mistakeBanks/{bankId}": {
       "schema": { "$ref": "#/entities/MistakeBank" },
       "description": "Per-student per-subject accumulated wrong exam questions for detailed explanations and cumulative mistakes exams."
+    },
+    "/curriculumExams/{examId}": {
+      "schema": { "$ref": "#/entities/CurriculumExam" },
+      "description": "Admin-managed exams organized by academic year (1-4), semester, department, and subject."
+    },
+    "/curriculumExamResults/{resultId}": {
+      "schema": { "$ref": "#/entities/CurriculumExamResult" },
+      "description": "Student attempt scores for curriculum exams across all 4 academic years."
     }
   }
 }

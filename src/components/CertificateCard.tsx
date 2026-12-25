@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Award, CheckCircle2, Download, Share2, X } from 'lucide-react';
 import { DEPARTMENT_LABELS, DIFFICULTY_LABELS } from '../data/subjects';
-import { DepartmentId, QuizDifficulty } from '../types';
+import { ACADEMIC_YEAR_LABELS, INSTITUTE_NAME, INSTITUTE_SHORT_NAME } from '../data/curriculum';
+import { AcademicYearId, DepartmentId, QuizDifficulty } from '../types';
 
 export interface CertificateData {
   id?: string;
   studentName: string;
   department: DepartmentId;
+  academicYear?: AcademicYearId;
   courseName: string;
   quizTitle: string;
   difficulty: QuizDifficulty;
@@ -168,7 +170,7 @@ async function renderCertificateToBlob(
   // Institution Name
   ctx.fillStyle = '#475569';
   ctx.font = '600 24px "IBM Plex Sans Arabic", "Cairo", sans-serif';
-  ctx.fillText('أكاديمية أوسيم · المعهد العالي للعلوم الإدارية بأوسيم', width / 2, 265);
+  ctx.fillText(INSTITUTE_NAME, width / 2, 265);
 
   // Main Certificate Heading
   ctx.fillStyle = '#0F2A5F';
@@ -205,7 +207,11 @@ async function renderCertificateToBlob(
   // Department
   ctx.fillStyle = '#B45309';
   ctx.font = '700 25px "IBM Plex Sans Arabic", "Cairo", sans-serif';
-  ctx.fillText(`${DEPARTMENT_LABELS[certificate.department]} · الفرقة الأولى`, width / 2, 622);
+  ctx.fillText(
+    `${DEPARTMENT_LABELS[certificate.department]} · ${ACADEMIC_YEAR_LABELS[certificate.academicYear || 'first']}`,
+    width / 2,
+    622
+  );
 
   // Achievement Body
   ctx.fillStyle = '#1E293B';
@@ -242,7 +248,7 @@ async function renderCertificateToBlob(
   ctx.fillText('معتمد 100%', width / 2, 920);
   ctx.fillStyle = '#B45309';
   ctx.font = '700 16px "Cairo", sans-serif';
-  ctx.fillText('أكاديمية أوسيم', width / 2, 948);
+  ctx.fillText(INSTITUTE_SHORT_NAME, width / 2, 948);
 
   // Left column in RTL (visual left)
   ctx.fillStyle = '#64748B';
@@ -250,7 +256,7 @@ async function renderCertificateToBlob(
   ctx.fillText('إدارة المنصة والتطوير', 370, 905);
   ctx.fillStyle = '#0F2A5F';
   ctx.font = '800 28px "Cairo", sans-serif';
-  ctx.fillText('إسلام · أكاديمية أوسيم', 370, 948);
+  ctx.fillText(`إسلام · ${INSTITUTE_SHORT_NAME}`, 370, 948);
 
   return new Promise((resolve) => {
     canvas.toBlob((blob) => resolve(blob), 'image/png', 1.0);
@@ -310,7 +316,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
       if (nav.share && (!nav.canShare || nav.canShare({ files: [file] }))) {
         await nav.share({
           title: `شهادة تقدير — ${certificate.studentName}`,
-          text: `حصلت على الدرجة النهائية (100%) في ${certificate.courseName} على منصة أكاديمية أوسيم!`,
+          text: `حصلت على الدرجة النهائية (100%) في ${certificate.courseName} على منصة ${INSTITUTE_NAME}!`,
           files: [file],
         });
         setFeedback('تمت مشاركة الشهادة بنجاح.');
@@ -349,7 +355,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
                 <Award className="h-8 w-8" />
               </div>
               <p className="text-[11px] sm:text-xs font-semibold text-slate-600">
-                أكاديمية أوسيم · المعهد العالي للعلوم الإدارية بأوسيم
+                {INSTITUTE_NAME}
               </p>
             </div>
 
@@ -370,7 +376,7 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
                 {certificate.studentName}
               </p>
               <p className="text-xs sm:text-sm font-bold text-amber-700">
-                {DEPARTMENT_LABELS[certificate.department]} · الفرقة الأولى
+                {DEPARTMENT_LABELS[certificate.department]} · {ACADEMIC_YEAR_LABELS[certificate.academicYear || 'first']}
               </p>
             </div>
 
@@ -401,13 +407,13 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({
               <div className="flex justify-center">
                 <div className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-amber-600 bg-amber-50/70 text-[#0F2A5F]">
                   <span className="font-mono-num text-sm font-extrabold">100%</span>
-                  <span className="text-[10px] font-bold text-amber-800">أكاديمية أوسيم</span>
+                  <span className="text-[10px] font-bold text-amber-800">{INSTITUTE_SHORT_NAME}</span>
                 </div>
               </div>
 
               <div className="space-y-0.5">
                 <p className="text-slate-500">إدارة المنصة والتطوير</p>
-                <p className="text-sm font-extrabold text-[#0F2A5F]">إسلام · أكاديمية أوسيم</p>
+                <p className="text-sm font-extrabold text-[#0F2A5F]">إسلام · {INSTITUTE_SHORT_NAME}</p>
               </div>
             </div>
           </div>

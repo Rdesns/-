@@ -7,7 +7,7 @@ export const english1Course: SubjectCourse = {
   englishName: 'Foreign Language 1 (Business English)',
   departmentScope: 'مشترك للشعبتين',
   accentColor: '#0284C7',
-  description: 'اللغة الإنجليزية التجارية والإدارية للفرقة الأولى: مصطلحات الإدارة والاقتصاد والمحاسبة والقانون ونظم المعلومات، قواعد اللغة الأساسية، المراسلات، واستيعاب النصوص.',
+  description: 'اللغة الإنجليزية التجارية والإداريه للفرقة الأولى: مصطلحات الإدارة والاقتصاد والمحاسبة والقانون ونظم المعلومات، قواعد اللغة الأساسية، المراسلات، واستيعاب النصوص.',
   syllabusTopics: [
     'Core Business, Management & MIS Terminology',
     'Financial Accounting & Economics Vocabulary in English',
@@ -27,7 +27,7 @@ export const english1Course: SubjectCourse = {
         'أهم مصطلحات الاقتصاد: Scarcity (الندرة)، Supply & Demand (العرض والطلب)، Inflation (التضخم)، GDP (الناتج المحلي الإجمالي).',
       ],
       detailedExplanation:
-        'تهدف مادة لغة أجنبية 1 في معهد العلوم الإدارية بأوسيم إلى تمكين طالب الفرقة الأولى (نظم وعلوم إدارية) من قراءة وفهم المصطلحات الإنجليزية المقررة في مواد التخصص. ففي المحاسبة يجب التفريق الدقيق بين Debit (مدين) وCredit (دائن)، وبين Income Statement (قائمة الدخل) وBalance Sheet (قائمة المركز المالي). وفي الإدارة يجب إتقان مصطلحات الهيكل التنظيمي مثل Organizational Chart والسلطة Authority والتفويض Delegation.',
+        'تهدف مادة لغة أجنبية 1 في معهد العلوم الإداريه بأوسيم إلى تمكين طالب الفرقة الأولى (نظم وعلوم إداريه) من قراءة وفهم المصطلحات الإنجليزية المقررة في مواد التخصص. ففي المحاسبة يجب التفريق الدقيق بين Debit (مدين) وCredit (دائن)، وبين Income Statement (قائمة الدخل) وBalance Sheet (قائمة المركز المالي). وفي الإدارة يجب إتقان مصطلحات الهيكل التنظيمي مثل Organizational Chart والسلطة Authority والتفويض Delegation.',
       practicalExample:
         'مثال تطبيقي للترجمة:\n"The main goal of financial accounting is to provide reliable information about a company\'s assets, liabilities, and net income."\nالترجمة: الهدف الرئيسي للمحاسبة المالية هو توفير معلومات موثوقة حول أصول الشركة والتزاماتها وصافي دخلها.',
     },
@@ -55,7 +55,7 @@ export const english1Course: SubjectCourse = {
         'الأفعال الناقصة (Modal Verbs): Must/Shall للإلزام القانوني، Should للنصح الإداري، May/Might للاحتمال.',
       ],
       detailedExplanation:
-        'تتميز لغة الأعمال والقانون بالرسمية والموضوعية، ولذلك يكثر فيها استخدام المبني للمجهول مثل: "The annual financial report was audited yesterday" بدلاً من التركيز على الشخص. كما تُستخدم كلمة "Shall" في صياغة العقود والقوانين بمعنى الوجوب والإلزام القانوني ("The tenant shall pay the rent on the first day of each month")، بينما تُستخدم "Must" للضرورة القوية و"Should" للتوصيات الإدارية.',
+        'تتميز لغة الأعمال والقانون بالرسمية والموضوعية، ولذلك يكثر فيها استخدام المبني للمجهول مثل: "The annual financial report was audited yesterday" بدلاً من التركيز على الشخص. كما تُستخدم كلمة "Shall" في صياغة العقود والقوانين بمعنى الوجوب والإلزام القانوني ("The tenant shall pay the rent on the first day of each month")، بينما تُستخدم "Must" للضرورة القوية و"Should" للتوصيات الإداريه.',
       practicalExample:
         'مثال تطبيقي:\nActive: The accountant prepares the trial balance every month.\nPassive: The trial balance is prepared by the accountant every month.',
     },
@@ -69,7 +69,7 @@ export const english1Course: SubjectCourse = {
         'مذكرة العمل الداخلية (Memorandum / Memo) تحتوي على: TO, FROM, DATE, SUBJECT.',
       ],
       detailedExplanation:
-        'كتابة الرسائل التجارية الاحترافية مهارة أساسية لخريج العلوم الإدارية ونظم المعلومات. يبدأ الخطاب الرسمي الموجه لشخص غير معروف اسمه بـ "Dear Sir or Madam," ويُختم بـ "Yours faithfully,"، أما إذا ذُكر اسم المرسل إليه مثل "Dear Mr. Hassan," فيُختم بـ "Yours sincerely,". ويُراعى دائماً الوضوح والإيجاز والدقة المهنية في صياغة الطلبات أو الشكاوى التجارية أو عروض الأسعار (Quotations).',
+        'كتابة الرسائل التجارية الاحترافية مهارة أساسية لخريج العلوم الإداريه ونظم المعلومات. يبدأ الخطاب الرسمي الموجه لشخص غير معروف اسمه بـ "Dear Sir or Madam," ويُختم بـ "Yours faithfully,"، أما إذا ذُكر اسم المرسل إليه مثل "Dear Mr. Hassan," فيُختم بـ "Yours sincerely,". ويُراعى دائماً الوضوح والإيجاز والدقة المهنية في صياغة الطلبات أو الشكاوى التجارية أو عروض الأسعار (Quotations).',
       practicalExample:
         'مثال تطبيقي لبداية بريد رسمي:\n"Dear Ms. Nadia,\nI am writing to confirm our meeting scheduled for Monday at 10:00 AM to discuss the quarterly budget.\nBest regards,\nEslam Ahmed"',
     },
@@ -144,7 +144,7 @@ export const english1Course: SubjectCourse = {
       rulesAndComparisons: [
         'افتتاح الخطاب: Dear Sir/Madam ← الختام Yours faithfully · أما Dear Mr. Ali ← الختام Yours sincerely.',
         'صيغ الترقيم والتواريخ: في الرسائل الرسمية يُفضل تجنب الأسلوب العامي مثل "Hey" أو "ASAP".',
-        'قواعد الترجمة: نبدأ الجملة العربية غالباً بالفعل أو المبتدأ الواضح، ولا نترجم المصطلحات الإدارية ترجمة حرفية مكسورة.',
+        'قواعد الترجمة: نبدأ الجملة العربية غالباً بالفعل أو المبتدأ الواضح، ولا نترجم المصطلحات الإداريه ترجمة حرفية مكسورة.',
       ],
       examTips: [
         'Look forward to + (Noun / Verb+ing): مثال "I look forward to hearing from you" (وليس hear).',
@@ -691,7 +691,7 @@ export const english1Course: SubjectCourse = {
           question: 'Complete the sentence: "The new regulation applies to all firms, ________ of their annual turnover."',
           options: ['regardless', 'although', 'however', 'despite of'],
           correctIndex: 0,
-          explanation: 'Regardless of تعني "بغض النظر عن" وهي العبارة السليمة في الصياغة القانونية والإدارية.',
+          explanation: 'Regardless of تعني "بغض النظر عن" وهي العبارة السليمة في الصياغة القانونية والإداريه.',
         },
         {
           id: 'eng-h25',
@@ -769,7 +769,7 @@ export const english1Course: SubjectCourse = {
           question: 'Which term translates to "نظم دعم القرار" in MIS?',
           options: ['Transaction Processing Systems (TPS)', 'Decision Support Systems (DSS)', 'Human Resources Management (HRM)', 'Trial Balance'],
           correctIndex: 1,
-          explanation: 'DSS = Decision Support Systems لدعم القرارات الإدارية شبه المهيكلة.',
+          explanation: 'DSS = Decision Support Systems لدعم القرارات الإداريه شبه المهيكلة.',
         },
         {
           id: 'eng-f10',
@@ -781,7 +781,7 @@ export const english1Course: SubjectCourse = {
         {
           id: 'eng-f11',
           question: 'Select the accurate translation: "Effective communication between departments reduces operational errors."',
-          options: ['يزيد التواصل الفعال من الأخطاء الإدارية.', 'يقلل التواصل الفعال بين الإدارات من الأخطاء التشغيلية.', 'تغلق الإدارات بسبب التواصل.', 'الأخطاء تمنع التخطيط.'],
+          options: ['يزيد التواصل الفعال من الأخطاء الإداريه.', 'يقلل التواصل الفعال بين الإدارات من الأخطاء التشغيلية.', 'تغلق الإدارات بسبب التواصل.', 'الأخطاء تمنع التخطيط.'],
           correctIndex: 1,
           explanation: 'Effective communication = التواصل الفعال؛ operational errors = الأخطاء التشغيلية.',
         },
@@ -1058,7 +1058,7 @@ export const english1Course: SubjectCourse = {
           question: '"Management Information Systems (MIS)" integrates technology, people, and business processes to support decision making.',
           options: ['صح', 'خطأ'],
           correctIndex: 0,
-          explanation: 'صحيح؛ نظم المعلومات الإدارية MIS تدمج التقنية بالعمليات الإدارية لدعم اتخاذ القرار.',
+          explanation: 'صحيح؛ نظم المعلومات الإداريه MIS تدمج التقنية بالعمليات الإداريه لدعم اتخاذ القرار.',
         },
         {
           id: 'eng-tfl14',
