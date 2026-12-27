@@ -33,6 +33,11 @@ import {
   StudentProfile,
   SubjectId,
 } from '../types';
+import {
+  GeometricCornerMotif,
+  InteractiveProgressRing,
+  InteractiveSubjectBadge,
+} from './InteractiveShapes';
 
 interface ExamsPageProps {
   student: StudentProfile;
@@ -114,10 +119,11 @@ export const ExamsPage: React.FC<ExamsPageProps> = ({
   return (
     <div className="space-y-6 min-w-0">
       {/* Dedicated Hero Banner */}
-      <section className="rounded-3xl bg-gradient-to-l from-[#0D3B8E] via-[#007BFF] to-[#0095FF] p-6 sm:p-8 text-white shadow-lg space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <section className="group relative overflow-hidden rounded-3xl bg-gradient-to-l from-[#0D3B8E] via-[#007BFF] to-[#0095FF] p-6 sm:p-8 text-white shadow-lg space-y-5">
+        <GeometricCornerMotif color="#FFFFFF" className="absolute -top-10 -left-10 h-44 w-44 opacity-50" />
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1 text-xs font-bold text-white">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-white/90">
               <ClipboardCheck className="h-3.5 w-3.5" />
               <span>مركز الأسئلة والامتحانات · {INSTITUTE_NAME}</span>
             </div>
@@ -323,32 +329,56 @@ export const ExamsPage: React.FC<ExamsPageProps> = ({
                   onOpenCurriculumSubject(subject, 'exams');
                 }
               }}
-              className="group text-right rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] hover:shadow-md transition-all flex flex-col justify-between gap-4"
+              className="group relative overflow-hidden text-right rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] hover:shadow-lg hover:shadow-[#007BFF]/10 anim-card-interactive flex flex-col justify-between gap-4"
             >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span
-                    className="font-mono-num font-bold"
-                    style={{ color: subject.accentColor }}
-                  >
-                    {subject.code}
-                  </span>
-                  <span className="font-mono-num rounded-full bg-[#EBF5FF] dark:bg-blue-950/60 px-2.5 py-0.5 text-[11px] font-bold text-[#0D3B8E] dark:text-blue-300">
-                    {questionCount.toLocaleString('en-US')} سؤال
-                  </span>
+              <GeometricCornerMotif
+                color={subject.accentColor}
+                className="absolute -top-6 -left-6 h-24 w-24 opacity-50"
+              />
+              <div className="relative z-10 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <InteractiveSubjectBadge
+                    name={subject.name}
+                    englishName={subject.englishName}
+                    code={subject.code}
+                    accentColor={subject.accentColor}
+                    size="md"
+                  />
+                  {bestPercent !== null ? (
+                    <InteractiveProgressRing
+                      percent={bestPercent}
+                      size={44}
+                      strokeWidth={4}
+                      color={subject.accentColor}
+                      label={`أعلى درجة ${bestPercent}%`}
+                    />
+                  ) : (
+                    <span className="font-mono-num text-[11px] font-bold text-[#0D3B8E] dark:text-blue-300">
+                      {questionCount.toLocaleString('en-US')} سؤال
+                    </span>
+                  )}
                 </div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white group-hover:text-[#007BFF] transition-colors">
-                  {subject.name}
-                </h3>
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    <span className="font-mono-num" style={{ color: subject.accentColor }}>
+                      {subject.code}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono-num">
+                      {questionCount.toLocaleString('en-US')} سؤال
+                    </span>
+                  </div>
+                  <h3 className="mt-1 text-base font-extrabold text-slate-900 dark:text-white group-hover:text-[#007BFF] transition-colors">
+                    {subject.name}
+                  </h3>
+                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   6 مستويات (سهل، متوسط، صعب، فاينل، صح وغلط) + بنك غلطات تراكمي
                 </p>
               </div>
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <div className="relative z-10 flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
                 <span className="text-slate-500 dark:text-slate-400 font-semibold">
-                  {bestPercent !== null
-                    ? `أعلى درجة: ${bestPercent}% (${attemptsCount} محاولة)`
-                    : 'ابدأ أول محاولة الآن'}
+                  {attemptsCount > 0 ? `${attemptsCount} محاولة مسجلة` : 'ابدأ أول محاولة الآن'}
                 </span>
                 <span className="inline-flex items-center gap-1 font-extrabold text-[#32B34A] dark:text-emerald-400 shrink-0">
                   ابدأ الأسئلة

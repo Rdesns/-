@@ -28,6 +28,7 @@ import {
   Search,
   Share2,
   Shield,
+  Shuffle,
   Sun,
   X,
 } from 'lucide-react';
@@ -41,6 +42,11 @@ import {
 import { CurriculumSubjectPage } from './components/CurriculumSubjectPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamsPage } from './components/ExamsPage';
+import {
+  GeometricCornerMotif,
+  HeroInteractiveScene,
+  InteractiveProgressRing,
+} from './components/InteractiveShapes';
 import { NotificationsPage } from './components/NotificationsPage';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -1183,6 +1189,17 @@ function MainApp() {
     }
   };
 
+  const allStudentPercents = [
+    ...studentResults.map((r) => r.percentage),
+    ...curriculumExamResults.map((r) => r.percentage),
+  ];
+  const studentAveragePercent =
+    allStudentPercents.length > 0
+      ? Math.round(
+          allStudentPercents.reduce((acc, p) => acc + p, 0) / allStudentPercents.length
+        )
+      : null;
+
   return (
     <div
       className={`min-h-screen w-full max-w-full overflow-x-clip bg-[#EBF5FF] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
@@ -1236,7 +1253,7 @@ function MainApp() {
             <button
               onClick={() => navigateTo('subjects')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-                page === 'subjects' || page === 'course'
+                page === 'subjects' || page === 'course' || page === 'curriculumSubject'
                   ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
@@ -1246,7 +1263,7 @@ function MainApp() {
             <button
               onClick={() => navigateTo('exams')}
               className={`whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-                page === 'exams'
+                page === 'exams' || page === 'examRunner'
                   ? 'text-white underline underline-offset-8 decoration-2'
                   : ''
               }`}
@@ -1376,14 +1393,15 @@ function MainApp() {
         >
         {page === 'home' && (
           <div className="space-y-7 sm:space-y-9">
-            {/* Serene, Decluttered Bassthalk-Style Welcome Hero */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-hidden shadow-md shadow-[#007BFF]/5 items-center">
-              <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center space-y-5">
+            {/* Bassthalk-Style Welcome Hero with Interactive Geometric Scene */}
+            <section className="group relative grid grid-cols-1 lg:grid-cols-12 gap-0 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] overflow-hidden shadow-md shadow-[#007BFF]/5 items-stretch">
+              <div className="relative z-10 lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center space-y-5">
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                    <span className="rounded-full bg-[#EBF5FF] dark:bg-blue-950/60 px-3.5 py-1 text-[#007BFF] dark:text-sky-300">
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs font-bold">
+                    <span className="text-[#007BFF] dark:text-sky-300">
                       {ACADEMIC_YEAR_LABELS[studentAcademicYear]} · {SEMESTER_LABELS[studentSemester]}
                     </span>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
                     <button
                       type="button"
                       onClick={() => navigateTo('grades')}
@@ -1409,29 +1427,35 @@ function MainApp() {
                   <button
                     type="button"
                     onClick={() => navigateTo('subjects')}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-[#32B34A] px-7 py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#32B34A]/25 hover:bg-[#289A3D] transition-colors min-h-[48px]"
+                    className="interactive-icon-btn inline-flex items-center gap-2 rounded-2xl bg-[#32B34A] px-6 py-3.5 text-sm font-extrabold text-white shadow-md shadow-[#32B34A]/25 hover:bg-[#289A3D] transition-colors min-h-[48px]"
                   >
-                    <BookOpen className="h-4 w-4" />
-                    ابدأ المذاكرة الآن
+                    <BookOpen className="h-4 w-4 interactive-icon" />
+                    <span>ابدأ المذاكرة الآن</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('subjects')}
+                    className="interactive-icon-btn inline-flex items-center gap-2 rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 border border-[#007BFF]/20 px-5 py-3.5 text-sm font-extrabold text-[#007BFF] dark:text-sky-300 hover:bg-[#dceeff] dark:hover:bg-blue-950 transition-colors min-h-[48px]"
+                  >
+                    <Shuffle className="h-4 w-4 interactive-icon" />
+                    <span>عجلة المواد</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowShareModal(true)}
-                    className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-5 py-3.5 text-sm font-bold text-slate-700 dark:text-slate-200 hover:border-[#007BFF] transition-colors min-h-[48px]"
+                    className="interactive-icon-btn inline-flex items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-5 py-3.5 text-sm font-bold text-slate-700 dark:text-slate-200 hover:border-[#007BFF] transition-colors min-h-[48px]"
                   >
-                    <Share2 className="h-4 w-4 text-[#007BFF]" />
-                    مشاركة المنصة
+                    <Share2 className="h-4 w-4 text-[#007BFF] interactive-icon" />
+                    <span>مشاركة</span>
                   </button>
                   <PWAInstallButton variant="banner" />
                 </div>
               </div>
 
-              <div className="lg:col-span-5 bg-[#EBF5FF] dark:bg-slate-800/40 p-5 flex items-center justify-center self-stretch">
-                <img
-                  src="/src/assets/images/bassthalk_hero_illustration_1798238261037.jpg"
-                  alt="بيئة المذاكرة الجامعية"
-                  referrerPolicy="no-referrer"
-                  className="w-full max-w-sm h-auto rounded-2xl object-cover"
+              <div className="lg:col-span-5 bg-[#EBF5FF]/80 dark:bg-slate-800/40 min-h-[260px] flex items-center justify-center">
+                <HeroInteractiveScene
+                  imageSrc="/src/assets/images/bassthalk_hero_illustration_1798238261037.jpg"
+                  imageAlt="بيئة المذاكرة الجامعية"
                 />
               </div>
             </section>
@@ -1451,20 +1475,21 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => navigateTo('subjects')}
-                  className="group text-right rounded-3xl bg-[#007BFF] text-white p-6 shadow-md shadow-[#007BFF]/20 hover:bg-[#006BE0] transition-all flex flex-col justify-between min-h-[175px]"
+                  className="group interactive-icon-btn anim-card-interactive relative overflow-hidden text-right rounded-3xl bg-[#007BFF] text-white p-6 shadow-md shadow-[#007BFF]/20 hover:bg-[#006BE0] flex flex-col justify-between min-h-[180px]"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20">
-                      <BookOpen className="h-6 w-6" />
+                  <GeometricCornerMotif color="#FFFFFF" className="absolute -top-8 -left-8 h-32 w-32 opacity-65" />
+                  <div className="relative z-10 flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-xs">
+                      <BookOpen className="h-6 w-6 interactive-icon" />
                     </div>
-                    <span className="font-mono-num text-sm font-black bg-white/20 rounded-full px-3 py-1">
+                    <span className="font-mono-num text-sm font-black text-white/95">
                       {myTermSubjects.length} مواد
                     </span>
                   </div>
-                  <div className="space-y-1 pt-5">
+                  <div className="relative z-10 space-y-1 pt-5">
                     <h3 className="text-lg font-black">المواد الدراسية</h3>
                     <p className="text-xs text-white/85 flex items-center justify-between gap-2">
-                      <span>الشرح التفصيلي ومقررات الترم</span>
+                      <span>الشرح التفصيلي وعجلة المواد</span>
                       <ChevronLeft className="h-4 w-4 transition-transform group-hover:-translate-x-1" />
                     </p>
                   </div>
@@ -1473,22 +1498,23 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => navigateTo('exams')}
-                  className="group text-right rounded-3xl border border-[#32B34A]/20 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#32B34A] hover:shadow-md transition-all flex flex-col justify-between min-h-[175px]"
+                  className="group interactive-icon-btn anim-card-interactive relative overflow-hidden text-right rounded-3xl border border-[#32B34A]/20 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#32B34A] hover:shadow-lg hover:shadow-[#32B34A]/10 flex flex-col justify-between min-h-[180px]"
                 >
-                  <div className="flex items-center justify-between">
+                  <GeometricCornerMotif color="#32B34A" className="absolute -top-8 -left-8 h-32 w-32 opacity-70" />
+                  <div className="relative z-10 flex items-center justify-between">
                     <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-[#32B34A] dark:text-emerald-400">
-                      <ClipboardCheck className="h-6 w-6" />
+                      <ClipboardCheck className="h-6 w-6 interactive-icon" />
                     </div>
-                    <span className="font-mono-num text-xs font-extrabold text-[#32B34A] dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-full px-3 py-1">
+                    <span className="font-mono-num text-xs font-extrabold text-[#32B34A] dark:text-emerald-400">
                       {myTermQuestionCount.toLocaleString('en-US')} سؤال
                     </span>
                   </div>
-                  <div className="space-y-1 pt-5">
+                  <div className="relative z-10 space-y-1 pt-5">
                     <h3 className="text-lg font-black text-[#0F1E36] dark:text-white">
                       الأسئلة والامتحانات
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
-                      <span>بنك الأسئلة وامتحانات الترم</span>
+                      <span>6 مستويات وبنك غلطات لكل مادة</span>
                       <ChevronLeft className="h-4 w-4 text-[#32B34A] transition-transform group-hover:-translate-x-1" />
                     </p>
                   </div>
@@ -1497,17 +1523,18 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => navigateTo('textbooks')}
-                  className="group text-right rounded-3xl bg-[#C8ECFF] dark:bg-[#13284A] text-[#0F1E36] dark:text-white p-6 hover:brightness-95 transition-all flex flex-col justify-between min-h-[175px]"
+                  className="group interactive-icon-btn anim-card-interactive relative overflow-hidden text-right rounded-3xl bg-[#C8ECFF] dark:bg-[#13284A] text-[#0F1E36] dark:text-white p-6 hover:brightness-95 flex flex-col justify-between min-h-[180px]"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/70 dark:bg-sky-900/60 text-[#0D3B8E] dark:text-sky-300">
-                      <BookMarked className="h-6 w-6" />
+                  <GeometricCornerMotif color="#0D3B8E" className="absolute -top-8 -left-8 h-32 w-32 opacity-60" />
+                  <div className="relative z-10 flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/75 dark:bg-sky-900/60 text-[#0D3B8E] dark:text-sky-300">
+                      <BookMarked className="h-6 w-6 interactive-icon" />
                     </div>
-                    <span className="font-mono-num text-xs font-extrabold text-[#0D3B8E] dark:text-sky-200 bg-white/70 dark:bg-sky-900/60 rounded-full px-3 py-1">
+                    <span className="font-mono-num text-xs font-extrabold text-[#0D3B8E] dark:text-sky-200">
                       {myTextbooks.length} كتاب
                     </span>
                   </div>
-                  <div className="space-y-1 pt-5">
+                  <div className="relative z-10 space-y-1 pt-5">
                     <h3 className="text-lg font-black">الكتب الدراسية</h3>
                     <p className="text-xs text-[#0D3B8E]/80 dark:text-sky-200/80 flex items-center justify-between gap-2">
                       <span>كتب الترم بصيغة PDF</span>
@@ -1519,17 +1546,18 @@ function MainApp() {
                 <button
                   type="button"
                   onClick={() => navigateTo('videos')}
-                  className="group text-right rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#007BFF] hover:shadow-md transition-all flex flex-col justify-between min-h-[175px]"
+                  className="group interactive-icon-btn anim-card-interactive relative overflow-hidden text-right rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#007BFF] hover:shadow-lg hover:shadow-[#007BFF]/10 flex flex-col justify-between min-h-[180px]"
                 >
-                  <div className="flex items-center justify-between">
+                  <GeometricCornerMotif color="#007BFF" className="absolute -top-8 -left-8 h-32 w-32 opacity-70" />
+                  <div className="relative z-10 flex items-center justify-between">
                     <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 text-[#007BFF] dark:text-blue-300">
-                      <Film className="h-6 w-6" />
+                      <Film className="h-6 w-6 interactive-icon" />
                     </div>
-                    <span className="font-mono-num text-xs font-extrabold text-[#007BFF] dark:text-blue-300 bg-[#EBF5FF] dark:bg-blue-950/50 rounded-full px-3 py-1">
+                    <span className="font-mono-num text-xs font-extrabold text-[#007BFF] dark:text-blue-300">
                       {studentVisibleVideos.length} فيديو
                     </span>
                   </div>
-                  <div className="space-y-1 pt-5">
+                  <div className="relative z-10 space-y-1 pt-5">
                     <h3 className="text-lg font-black text-[#0F1E36] dark:text-white">
                       فيديوهات الشرح
                     </h3>
@@ -1547,18 +1575,30 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => navigateTo('grades')}
-                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+                className="group interactive-icon-btn anim-card-interactive flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] text-right"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 text-[#0D3B8E] dark:text-blue-300">
-                    <Award className="h-5 w-5" />
-                  </div>
+                  {studentAveragePercent !== null ? (
+                    <InteractiveProgressRing
+                      percent={studentAveragePercent}
+                      size={44}
+                      strokeWidth={4}
+                      color="#32B34A"
+                      label={`متوسط درجاتك ${studentAveragePercent}%`}
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#EBF5FF] dark:bg-blue-950/60 text-[#0D3B8E] dark:text-blue-300">
+                      <Award className="h-5 w-5 interactive-icon" />
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white">
                       درجاتي وحسابي
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      سجل درجاتك وتعديل الفرقة والترم
+                      {allStudentPercents.length > 0
+                        ? `متوسط ${allStudentPercents.length} محاولة · تعديل الفرقة`
+                        : 'سجل درجاتك وتعديل الفرقة والترم'}
                     </p>
                   </div>
                 </div>
@@ -1568,18 +1608,18 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => navigateTo('chat')}
-                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+                className="group interactive-icon-btn anim-card-interactive flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] text-right"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-[#32B34A] dark:text-emerald-400">
-                    <MessageSquare className="h-5 w-5" />
+                    <MessageSquare className="h-5 w-5 interactive-icon" />
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white flex items-center gap-2">
                       <span>محادثة الطلاب</span>
                       {unreadChatCount > 0 && (
-                        <span className="rounded-full bg-[#32B34A] px-2 py-0.5 font-mono-num text-[10px] font-bold text-white">
-                          {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                        <span className="font-mono-num text-[11px] font-black text-[#32B34A] dark:text-emerald-400">
+                          ({unreadChatCount > 9 ? '9+' : unreadChatCount})
                         </span>
                       )}
                     </h3>
@@ -1594,18 +1634,18 @@ function MainApp() {
               <button
                 type="button"
                 onClick={() => navigateTo('notifications')}
-                className="group flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] transition-all text-right"
+                className="group interactive-icon-btn anim-card-interactive flex items-center justify-between gap-4 rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] text-right"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400">
-                    <Bell className="h-5 w-5" />
+                    <Bell className="h-5 w-5 interactive-icon" />
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white flex items-center gap-2">
                       <span>الإشعارات والتنبيهات</span>
                       {unreadNotifCount > 0 && (
-                        <span className="rounded-full bg-red-600 px-2 py-0.5 font-mono-num text-[10px] font-bold text-white">
-                          {unreadNotifCount}
+                        <span className="font-mono-num text-[11px] font-black text-red-600 dark:text-red-400">
+                          ({unreadNotifCount})
                         </span>
                       )}
                     </h3>
@@ -1880,7 +1920,7 @@ function MainApp() {
           <button
             onClick={() => navigateTo('subjects')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'subjects' || page === 'course'
+              page === 'subjects' || page === 'course' || page === 'curriculumSubject'
                 ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
@@ -1892,7 +1932,7 @@ function MainApp() {
           <button
             onClick={() => navigateTo('exams')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[44px] ${
-              page === 'exams'
+              page === 'exams' || page === 'examRunner'
                 ? 'text-[#007BFF] dark:text-sky-400 font-extrabold'
                 : 'text-slate-500 dark:text-slate-400'
             }`}

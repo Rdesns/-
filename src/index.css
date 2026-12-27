@@ -193,3 +193,77 @@
   transform: scale(0.99);
 }
 
+@keyframes awsimOrbitSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes awsimFloatSoft {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0);
+  }
+}
+
+@keyframes awsimPointerTick {
+  0% {
+    transform: translateX(-50%) rotate(0deg);
+  }
+  35% {
+    transform: translateX(-50%) rotate(-18deg);
+  }
+  100% {
+    transform: translateX(-50%) rotate(0deg);
+  }
+}
+
+@keyframes awsimLandBurst {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.88);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+
+.anim-orbit-slow {
+  animation: awsimOrbitSlow 34s linear infinite;
+  transform-origin: center center;
+}
+
+.anim-float-soft {
+  animation: awsimFloatSoft 5.5s ease-in-out infinite;
+}
+
+.anim-float-soft-delayed {
+  animation: awsimFloatSoft 6.8s ease-in-out 1.4s infinite;
+}
+
+.anim-pointer-tick {
+  transform-origin: top center;
+  animation: awsimPointerTick 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.anim-land-burst {
+  animation: awsimLandBurst 750ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.interactive-icon-btn .interactive-icon {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.interactive-icon-btn:hover .interactive-icon {
+  transform: scale(1.12) rotate(-6deg);
+}
+
+.interactive-icon-btn:active .interactive-icon {
+  transform: scale(0.94);
+}

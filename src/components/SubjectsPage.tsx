@@ -11,6 +11,7 @@ import {
 import {
   getCurriculumSubjectContent,
   getSubjectBankExamId,
+  getSubjectQuestionBankQuestions,
 } from '../data/curriculumContent';
 import { COURSE_MAP } from '../data/subjects';
 import { getSubjectTotalPoolCount } from '../lib/questionBankRotator';
@@ -24,6 +25,7 @@ import {
   SubjectId,
   TextbookRecord,
 } from '../types';
+import { GeometricCornerMotif, InteractiveSubjectBadge } from './InteractiveShapes';
 import { StudyWheelSection } from './StudyWheelSection';
 
 interface SubjectsPageProps {
@@ -58,7 +60,6 @@ export const SubjectsPage: React.FC<SubjectsPageProps> = ({
   onOpenAdminTextbooks,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const isYear1Term1 = academicYear === 'first' && semester === 'term1';
 
   const filteredSubjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -75,9 +76,10 @@ export const SubjectsPage: React.FC<SubjectsPageProps> = ({
   return (
     <div className="space-y-6 min-w-0">
       {/* Dedicated Subjects Page Hero */}
-      <section className="rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 sm:p-7 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-        <div className="space-y-2 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF5FF] dark:bg-blue-950/60 px-3 py-1 text-xs font-bold text-[#007BFF] dark:text-blue-300">
+      <section className="group relative overflow-hidden rounded-3xl border border-[#007BFF]/15 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 sm:p-7 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <GeometricCornerMotif color="#007BFF" className="absolute -top-8 -left-8 h-36 w-36 opacity-60" />
+        <div className="relative z-10 space-y-2 max-w-2xl">
+          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#007BFF] dark:text-blue-300">
             <BookOpen className="h-3.5 w-3.5" />
             <span>المقررات الدراسية · {INSTITUTE_NAME}</span>
           </div>
@@ -127,9 +129,15 @@ export const SubjectsPage: React.FC<SubjectsPageProps> = ({
         </span>
       </section>
 
-      {/* Interactive 5-Subject Study Wheel (Year 1 Term 1 only) */}
-      {isYear1Term1 && !searchQuery.trim() && (
-        <StudyWheelSection onSelectCourse={onSelectCourse} />
+      {/* Interactive Study Wheel — Enabled for ALL 4 Years & Both Semesters */}
+      {!searchQuery.trim() && subjects.length >= 2 && (
+        <StudyWheelSection
+          subjects={subjects}
+          yearLabel={ACADEMIC_YEAR_LABELS[academicYear]}
+          semesterLabel={SEMESTER_LABELS[semester]}
+          onSelectCourse={onSelectCourse}
+          onSelectCurriculumSubject={onSelectCurriculumSubject}
+        />
       )}
 
       {/* Subjects Grid */}
@@ -180,6 +188,10 @@ export const SubjectsPage: React.FC<SubjectsPageProps> = ({
                   e.subjectName.trim().toLowerCase() === subject.name.trim().toLowerCase())
             ).length;
 
+            const questionCount = interactiveCourse
+              ? getSubjectTotalPoolCount(interactiveCourse.id)
+              : getSubjectQuestionBankQuestions(subject).length;
+
             return (
               <button
                 key={subject.id}
@@ -191,56 +203,86 @@ export const SubjectsPage: React.FC<SubjectsPageProps> = ({
                     onSelectCurriculumSubject(subject);
                   }
                 }}
-                className="group text-right rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#007BFF] dark:hover:border-sky-500 hover:shadow-lg hover:shadow-[#007BFF]/10 anim-card-interactive flex flex-col justify-between"
+                className="group relative overflow-hidden text-right rounded-3xl border border-sky-100 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-sm hover:border-[#007BFF] dark:hover:border-sky-500 hover:shadow-lg hover:shadow-[#007BFF]/10 anim-card-interactive flex flex-col justify-between"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span
-                      className="font-mono-num font-bold"
-                      style={{ color: subject.accentColor }}
-                    >
-                      {subject.code}
-                    </span>
-                    <span className="font-semibold">
-                      {subject.department === 'all'
-                        ? 'مشتركة للشعبتين'
-                        : DEPARTMENT_SHORT_LABELS[subject.department]}
-                    </span>
+                <GeometricCornerMotif
+                  color={subject.accentColor}
+                  className="absolute -top-6 -left-6 h-28 w-28 opacity-55"
+                />
+                <div className="relative z-10">
+                  <div className="flex items-start justify-between gap-3">
+                    <InteractiveSubjectBadge
+                      name={subject.name}
+                      englishName={subject.englishName}
+                      code={subject.code}
+                      accentColor={subject.accentColor}
+                      size="md"
+                    />
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      <span
+                        className="font-mono-num"
+                        style={{ color: subject.accentColor }}
+                      >
+                        {subject.code}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {subject.department === 'all'
+                          ? 'مشتركة'
+                          : DEPARTMENT_SHORT_LABELS[subject.department]}
+                      </span>
+                    </div>
                   </div>
 
-                  <h3 className="mt-3 text-xl font-extrabold text-slate-900 dark:text-white group-hover:text-[#007BFF] dark:group-hover:text-sky-400 transition-colors">
+                  <h3 className="mt-4 text-xl font-extrabold text-slate-900 dark:text-white group-hover:text-[#007BFF] dark:group-hover:text-sky-400 transition-colors">
                     {subject.name}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">{subject.englishName}</p>
-                  <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-2">
+                  <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-2">
                     {subject.description}
                   </p>
                 </div>
 
-                <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-                  {interactiveCourse ? (
-                    <span className="text-slate-500 dark:text-slate-400">
-                      {interactiveCourse.lessons.length} محاضرات ·{' '}
-                      {getSubjectTotalPoolCount(interactiveCourse.id)} سؤالاً
-                      {linkedBooksCount > 0 ? ` · ${linkedBooksCount} كتاب` : ''}
-                    </span>
-                  ) : (
-                    <span className="text-slate-500 dark:text-slate-400">
-                      {subjectContent
-                        ? `${subjectContent.lessons.length} دروس · ${subjectContent.questionBank.length} سؤالاً`
-                        : `${subject.creditHours} ساعات معتمدة`}
-                      {linkedExamsCount > 0 ? ` · ${linkedExamsCount} امتحان` : ''}
-                      {linkedBooksCount > 0 ? ` · ${linkedBooksCount} كتاب` : ''}
-                    </span>
+                <div className="relative z-10 mt-5 space-y-3">
+                  {bestPercent !== null && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-slate-500 dark:text-slate-400">أعلى درجة</span>
+                        <span className="font-mono-num text-[#32B34A] dark:text-emerald-400">
+                          {bestPercent}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full anim-bar-fill-rtl"
+                          style={{
+                            width: `${Math.max(4, Math.min(100, bestPercent))}%`,
+                            backgroundColor: subject.accentColor,
+                          }}
+                        />
+                      </div>
+                    </div>
                   )}
-                  <span className="inline-flex items-center gap-1 font-extrabold text-[#007BFF] dark:text-sky-400 shrink-0">
-                    {bestPercent !== null
-                      ? `أعلى درجة ${bestPercent}%`
-                      : interactiveCourse
-                      ? 'دخول المادة'
-                      : 'الشرح والأسئلة'}
-                    <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-1" />
-                  </span>
+
+                  <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                    {interactiveCourse ? (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {interactiveCourse.lessons.length} محاضرات · {questionCount} سؤالاً
+                        {linkedBooksCount > 0 ? ` · ${linkedBooksCount} كتاب` : ''}
+                      </span>
+                    ) : (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {subjectContent ? `${subjectContent.lessons.length} دروس · ` : ''}
+                        {questionCount} سؤالاً
+                        {linkedExamsCount > 0 ? ` · ${linkedExamsCount} امتحان` : ''}
+                        {linkedBooksCount > 0 ? ` · ${linkedBooksCount} كتاب` : ''}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 font-extrabold text-[#007BFF] dark:text-sky-400 shrink-0">
+                      {interactiveCourse ? 'دخول المادة' : 'الشرح والأسئلة'}
+                      <ChevronLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-1" />
+                    </span>
+                  </div>
                 </div>
               </button>
             );
