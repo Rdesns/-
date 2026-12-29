@@ -51,6 +51,7 @@ import {
   SemesterId,
   VideoDepartmentFilter,
 } from '../types';
+import { useConfirm } from './ConfirmDialog';
 
 interface CurriculumExamManagerProps {
   firebaseUid: string;
@@ -92,6 +93,7 @@ export const CurriculumExamManager: React.FC<CurriculumExamManagerProps> = ({
   defaultSemester,
   exams,
 }) => {
+  const confirm = useConfirm();
   // List filters
   const [filterSemester, setFilterSemester] = useState<'all' | SemesterId>(defaultSemester || 'all');
   const [filterDept, setFilterDept] = useState<'all' | VideoDepartmentFilter>('all');
@@ -335,7 +337,16 @@ export const CurriculumExamManager: React.FC<CurriculumExamManagerProps> = ({
     );
   };
 
-  const handleDeleteQuestion = (qId: string) => {
+  const handleDeleteQuestion = async (qId: string) => {
+    const ok = await confirm({
+      title: 'حذف السؤال',
+      message: 'هل أنت متأكد أنك تريد حذف هذا السؤال من الامتحان؟',
+      confirmText: 'نعم، احذف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setQuestions((prev) => prev.filter((q) => q.id !== qId));
     if (editingQuestionId === qId) setEditingQuestionId(null);
   };
@@ -585,6 +596,15 @@ export const CurriculumExamManager: React.FC<CurriculumExamManagerProps> = ({
   };
 
   const handleDeleteResult = async (resultId: string) => {
+    const ok = await confirm({
+      title: 'حذف درجة الطالب',
+      message: 'هل أنت متأكد أنك تريد حذف نتيجة هذا الطالب نهائياً من السجل؟',
+      confirmText: 'نعم، احذف النتيجة',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setDeletingResultId(resultId);
     try {
       await deleteDoc(doc(db, 'curriculumExamResults', resultId));

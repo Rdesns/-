@@ -41,6 +41,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { useConfirm } from './ConfirmDialog';
 import { publishPlatformNotification } from '../lib/notifications';
 import {
   AcademicYearId,
@@ -67,6 +68,7 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
   examConfigs,
   curriculumExams = [],
 }) => {
+  const confirm = useConfirm();
   const [selectedYear, setSelectedYear] = useState<AcademicYearId>('first');
   const [selectedTermOverview, setSelectedTermOverview] = useState<SemesterId>('term1');
   const [year1Mode, setYear1Mode] = useState<'interactive' | 'custom'>('interactive');
@@ -182,12 +184,21 @@ export const ExamManagerTab: React.FC<ExamManagerTabProps> = ({
     setSaveMessage('');
   };
 
-  const handleDeleteQuestion = (qId: string) => {
+  const handleDeleteQuestion = async (qId: string) => {
     setSaveError('');
     if (questions.length <= 1) {
       setSaveError('يجب أن يحتوي كل مستوى على سؤال واحد على الأقل.');
       return;
     }
+    const ok = await confirm({
+      title: 'حذف السؤال',
+      message: 'هل أنت متأكد أنك تريد حذف هذا السؤال من بنك الأسئلة؟',
+      confirmText: 'نعم، احذف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setQuestions((prev) => prev.filter((q) => q.id !== qId));
     if (editingQuestionId === qId) {
       setEditingQuestionId(null);

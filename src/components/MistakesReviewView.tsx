@@ -15,6 +15,7 @@ import {
   QuizDifficulty,
   SubjectCourse,
 } from '../types';
+import { useConfirm } from './ConfirmDialog';
 
 interface MistakesReviewViewProps {
   course: SubjectCourse;
@@ -33,6 +34,7 @@ export const MistakesReviewView: React.FC<MistakesReviewViewProps> = ({
   onRemoveMistake,
   onClearAll,
 }) => {
+  const confirm = useConfirm();
   const [filterDiff, setFilterDiff] = useState<'all' | QuizDifficulty>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -53,6 +55,15 @@ export const MistakesReviewView: React.FC<MistakesReviewViewProps> = ({
 
   const handleRemove = async (id: string) => {
     if (busyId) return;
+    const ok = await confirm({
+      title: 'حذف السؤال من بنك الغلطات',
+      message: 'هل أنت متأكد أنك تريد إزالة هذا السؤال من قائمة مراجعة غلطاتك؟',
+      confirmText: 'نعم، احذف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setBusyId(id);
     try {
       await onRemoveMistake(id);

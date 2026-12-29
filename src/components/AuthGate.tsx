@@ -26,6 +26,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { useConfirm } from './ConfirmDialog';
 import {
   auth,
   db,
@@ -98,6 +99,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onProfileSaved,
   onUserRefreshed,
 }) => {
+  const confirm = useConfirm();
   const [portalView, setPortalView] = useState<'landing' | 'auth'>('landing');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
   const [landingMenuOpen, setLandingMenuOpen] = useState(false);
@@ -341,7 +343,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <div className="flex items-center justify-between gap-3 px-5 sm:px-8 pt-5 pb-3">
             <button
               type="button"
-              onClick={() => signOut(auth)}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: 'تأكيد تسجيل الخروج وتبديل الحساب',
+                  message: 'هل أنت متأكد أنك تريد تسجيل الخروج من هذا الحساب والعودة لصفحة الدخول؟',
+                  confirmText: 'نعم، تسجيل الخروج',
+                  cancelText: 'إلغاء',
+                  tone: 'warning',
+                  icon: 'logout',
+                });
+                if (!ok) return;
+                await signOut(auth);
+              }}
               className="inline-flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
             >
               <ArrowRight className="h-4 w-4" />

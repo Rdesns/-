@@ -17,6 +17,7 @@ import {
   Bell,
   BookMarked,
   BookOpen,
+  Bot,
   ChevronLeft,
   ClipboardCheck,
   Film,
@@ -33,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
+import { AITutorPage } from './components/AITutorPage';
 import { AuthGate } from './components/AuthGate';
 import { CourseWorkspace } from './components/CourseWorkspace';
 import {
@@ -61,6 +63,7 @@ import { SupportPage } from './components/SupportPage';
 import { TextbooksPage } from './components/TextbooksPage';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { VideosPage } from './components/VideosPage';
+import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { WhatsAppSupportButton } from './components/WhatsAppSupportButton';
 import {
   ACADEMIC_YEAR_LABELS,
@@ -165,6 +168,7 @@ type PageView =
   | 'textbooks'
   | 'videos'
   | 'grades'
+  | 'aiTutor'
   | 'chat'
   | 'notifications'
   | 'support'
@@ -221,6 +225,8 @@ function getCurrentPageLabel(page: PageView, subjectId: SubjectId): string {
       return 'فيديوهات الشرح';
     case 'grades':
       return 'درجاتي وحسابي';
+    case 'aiTutor':
+      return 'المساعد الذكي';
     case 'chat':
       return 'محادثة الطلاب';
     case 'notifications':
@@ -233,6 +239,7 @@ function getCurrentPageLabel(page: PageView, subjectId: SubjectId): string {
 }
 
 function MainApp() {
+  const confirm = useConfirm();
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [, setAuthRefreshTick] = useState(0);
@@ -262,6 +269,7 @@ function MainApp() {
   const [activeCurriculumExam, setActiveCurriculumExam] = useState<CurriculumExamRecord | null>(null);
   const [examLaunchMeta, setExamLaunchMeta] = useState<CurriculumExamLaunchMeta | undefined>(undefined);
   const [examReturnPage, setExamReturnPage] = useState<PageView>('exams');
+  const [aiTutorReturnPage, setAiTutorReturnPage] = useState<PageView>('home');
   const [loadingVideos, setLoadingVideos] = useState(false);
   const [activeVideo, setActiveVideo] = useState<VideoLecture | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -928,6 +936,15 @@ function MainApp() {
   ]);
 
   const handleSignOut = async () => {
+    const ok = await confirm({
+      title: 'تأكيد تسجيل الخروج',
+      message: 'هل أنت متأكد أنك تريد تسجيل الخروج من حسابك؟ ستحتاج إلى تسجيل الدخول مرة أخرى للوصول للمواد والامتحانات.',
+      confirmText: 'نعم، تسجيل الخروج',
+      cancelText: 'البقاء في المنصة',
+      tone: 'warning',
+      icon: 'logout',
+    });
+    if (!ok) return;
     if (currentUid) {
       const tabId = getOrCreateTabSessionId();
       const sessionId = `dev_${currentUid}_${tabId}`
@@ -1046,6 +1063,9 @@ function MainApp() {
   const navigateTo = (target: PageView) => {
     if (target === 'admin') {
       setAdminInitialTab('students');
+    }
+    if (target === 'aiTutor' && page !== 'aiTutor') {
+      setAiTutorReturnPage(page);
     }
     setPendingQuizLaunch(null);
     setPage(target);
@@ -1200,6 +1220,22 @@ function MainApp() {
         )
       : null;
 
+  if (page === 'aiTutor') {
+    return (
+      <AITutorPage
+        student={studentProfile}
+        academicYear={studentAcademicYear}
+        semester={studentSemester}
+        subjects={myTermSubjects}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onBack={() =>
+          navigateTo(aiTutorReturnPage === 'aiTutor' ? 'home' : aiTutorReturnPage)
+        }
+      />
+    );
+  }
+
   return (
     <div
       className={`min-h-screen w-full max-w-full overflow-x-clip bg-[#EBF5FF] dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 flex flex-col ${
@@ -1299,6 +1335,12 @@ function MainApp() {
               }`}
             >
               درجاتي
+            </button>
+            <button
+              onClick={() => navigateTo('aiTutor')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-white"
+            >
+              المساعد الذكي
             </button>
             <button
               onClick={() => navigateTo('chat')}
@@ -1571,7 +1613,28 @@ function MainApp() {
             </section>
 
             {/* Secondary Clean Shortcut Row */}
-            <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <button
+                type="button"
+                onClick={() => navigateTo('aiTutor')}
+                className="group interactive-icon-btn anim-card-interactive flex items-center justify-between gap-4 rounded-3xl border border-[#007BFF]/25 dark:border-sky-800/70 bg-gradient-to-l from-[#EBF5FF] to-white dark:from-blue-950/50 dark:to-[#0F172A] p-5 shadow-sm hover:border-[#007BFF] text-right"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#007BFF] text-white shadow-sm shadow-[#007BFF]/25">
+                    <Bot className="h-5 w-5 interactive-icon" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold text-[#0F1E36] dark:text-white">
+                      المساعد الذكي
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                      اشرح ولخّص المنهج وأسئلة فورية
+                    </p>
+                  </div>
+                </div>
+                <ChevronLeft className="h-4 w-4 shrink-0 text-[#007BFF] transition-transform group-hover:-translate-x-1" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => navigateTo('grades')}
@@ -1891,7 +1954,7 @@ function MainApp() {
         </div>
       </main>
 
-      {/* Quiet Footer (hidden on full-height chat screen to maximize chat viewport) */}
+      {/* Quiet Footer (hidden on full-height chat/tutor screens to maximize viewport) */}
       {page !== 'chat' && (
         <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-5 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
           <p>
@@ -2104,6 +2167,13 @@ function MainApp() {
                   <span>درجاتي وحسابي</span>
                 </button>
                 <button
+                  onClick={() => navigateTo('aiTutor')}
+                  className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors text-slate-700 dark:text-slate-200 hover:bg-[#EBF5FF] dark:hover:bg-slate-800/80"
+                >
+                  <Bot className="h-4 w-4 shrink-0" />
+                  <span>المساعد الذكي (شرح وتلخيص)</span>
+                </button>
+                <button
                   onClick={() => navigateTo('chat')}
                   className={`flex w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-3 text-sm font-bold transition-colors ${
                     page === 'chat'
@@ -2281,11 +2351,12 @@ function MainApp() {
         />
       )}
 
-      {/* Support + WhatsApp Floating Stack (hidden inside full-screen chat so it never covers the send box) */}
+      {/* AI Tutor + Support + WhatsApp Floating Stack (hidden inside full-screen chat/tutor screens) */}
       {page !== 'chat' && (
         <WhatsAppSupportButton
           hideSupportShortcut={page === 'support'}
           onOpenSupportPage={() => navigateTo('support')}
+          onOpenAiTutor={() => navigateTo('aiTutor')}
         />
       )}
     </div>
@@ -2295,8 +2366,10 @@ function MainApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <OfflineIndicator />
-      <MainApp />
+      <ConfirmProvider>
+        <OfflineIndicator />
+        <MainApp />
+      </ConfirmProvider>
     </ErrorBoundary>
   );
 }

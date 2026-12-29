@@ -46,6 +46,7 @@ import {
   Video,
   Wifi,
 } from 'lucide-react';
+import { useConfirm } from './ConfirmDialog';
 import {
   ACADEMIC_YEAR_LABELS,
   ACADEMIC_YEAR_SHORT_LABELS,
@@ -192,6 +193,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onPlayVideo,
   onOpenShare,
 }) => {
+  const confirm = useConfirm();
   // Shared Admin Dashboard Passcode Gate (required for developer + all appointed supervisors)
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [sharedPasscodeRecord, setSharedPasscodeRecord] = useState<SharedAdminPasscodeRecord | null>(null);
@@ -1525,6 +1527,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteVideo = async (videoId: string) => {
+    const ok = await confirm({
+      title: 'حذف الفيديو',
+      message: 'هل أنت متأكد أنك تريد حذف هذا الفيديو نهائياً؟ سيختفي من صفحة الفيديوهات لدى جميع الطلاب.',
+      confirmText: 'نعم، احذف الفيديو',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setVidError('');
     const path = `videos/${videoId}`;
     try {
@@ -1814,6 +1825,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDeleteMaterial = async (materialId: string) => {
+    const ok = await confirm({
+      title: 'حذف الملف التعليمي',
+      message: 'هل أنت متأكد أنك تريد حذف هذا الملف نهائياً؟ سيختفي من عند جميع الطلاب.',
+      confirmText: 'نعم، احذف الملف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setMatError('');
     const path = `studyMaterials/${materialId}`;
     try {

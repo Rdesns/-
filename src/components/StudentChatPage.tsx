@@ -42,6 +42,7 @@ import {
   ChatReadStateRecord,
   StudentProfile,
 } from '../types';
+import { useConfirm } from './ConfirmDialog';
 
 interface StudentChatPageProps {
   student: StudentProfile;
@@ -147,6 +148,7 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   chatLocked = false,
   chatLockedMessage = '',
 }) => {
+  const confirm = useConfirm();
   const isInputBlockedForStudent = chatLocked && !isAdminUser;
   const [activeChannel, setActiveChannel] = useState<ChatChannel>('general');
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
@@ -488,6 +490,15 @@ export const StudentChatPage: React.FC<StudentChatPageProps> = ({
   };
 
   const handleDeleteMessage = async (msgId: string) => {
+    const ok = await confirm({
+      title: 'حذف الرسالة',
+      message: 'هل أنت متأكد أنك تريد حذف هذه الرسالة نهائياً من المحادثة؟',
+      confirmText: 'نعم، احذف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setSendError('');
     setDeletingId(msgId);
     const path = `chatMessages/${msgId}`;

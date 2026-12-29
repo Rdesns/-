@@ -38,6 +38,7 @@ import {
   ChatReactionRecord,
   ChatReadStateRecord,
 } from '../types';
+import { useConfirm } from './ConfirmDialog';
 
 interface AdminChatModerationTabProps {
   firebaseUid: string;
@@ -72,6 +73,7 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
   chatLocked,
   chatLockedMessage,
 }) => {
+  const confirm = useConfirm();
   const [lockNoticeInput, setLockNoticeInput] = useState(chatLockedMessage);
   const [savingLock, setSavingLock] = useState(false);
   const [lockFeedback, setLockFeedback] = useState('');
@@ -223,6 +225,15 @@ export const AdminChatModerationTab: React.FC<AdminChatModerationTabProps> = ({
   };
 
   const handleDeleteSingleMessage = async (msgId: string) => {
+    const ok = await confirm({
+      title: 'حذف رسالة من المحادثة',
+      message: 'هل أنت متأكد أنك تريد حذف هذه الرسالة نهائياً من محادثة الدفعة؟',
+      confirmText: 'نعم، احذف',
+      cancelText: 'إلغاء',
+      tone: 'danger',
+      icon: 'trash',
+    });
+    if (!ok) return;
     setMessagesError('');
     setBulkSuccess('');
     setDeletingId(msgId);

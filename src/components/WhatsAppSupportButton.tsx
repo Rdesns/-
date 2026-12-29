@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Headphones, MessageCircle, MessageSquare, PhoneCall, X } from 'lucide-react';
+import { Bot, Headphones, MessageCircle, MessageSquare, PhoneCall, Sparkles, X } from 'lucide-react';
 
 const WHATSAPP_NUMBER = '201070445037';
 const DISPLAY_PHONE = '01070445037';
 
 interface WhatsAppSupportButtonProps {
   onOpenSupportPage?: () => void;
+  onOpenAiTutor?: () => void;
   hideSupportShortcut?: boolean;
 }
 
 export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
   onOpenSupportPage,
+  onOpenAiTutor,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -20,7 +22,7 @@ export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
   const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${defaultMessage}`;
 
   return (
-    <div className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-40 flex flex-col items-start gap-2">
+    <div className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-40 flex flex-col items-start gap-2.5">
       {open && (
         <div className="mb-1 w-72 rounded-3xl border border-sky-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 shadow-2xl anim-modal-pop">
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -76,6 +78,25 @@ export const WhatsAppSupportButton: React.FC<WhatsAppSupportButtonProps> = ({
             </a>
           </div>
         </div>
+      )}
+
+      {onOpenAiTutor && (
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            onOpenAiTutor();
+          }}
+          className="group flex h-12 items-center gap-2.5 rounded-full bg-gradient-to-l from-[#0D3B8E] via-[#0F1E36] to-[#007BFF] pr-2.5 pl-4 text-white shadow-lg shadow-[#0D3B8E]/35 ring-2 ring-white/80 dark:ring-slate-900 hover:brightness-110 hover:-translate-y-0.5 active:scale-95 transition-all"
+          aria-label="فتح المساعد الذكي"
+          title="المساعد الذكي"
+        >
+          <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15">
+            <Bot className="h-4.5 w-4.5 text-white" />
+            <Sparkles className="absolute -top-0.5 -right-0.5 h-3 w-3 text-yellow-300" />
+          </span>
+          <span className="text-sm font-extrabold whitespace-nowrap">المساعد الذكي</span>
+        </button>
       )}
 
       <button

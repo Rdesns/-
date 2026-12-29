@@ -1,7 +1,21 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/ai/tutor.ts": {
+      "maxDuration": 30
+    }
+  },
   "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, no-transform"
+        }
+      ]
+    },
     {
       "source": "/(index\\.html|sw\\.js|registerSW\\.js|manifest\\.webmanifest)",
       "headers": [
@@ -36,7 +50,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!\\.well-known/).*)",
+      "source": "/((?!api/|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ]
